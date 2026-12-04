@@ -647,11 +647,16 @@ test("keys: the grid's keys go through the kit's guard, for Convert only, and no
 test("convert: an already-converted card is not resubmitted", () => {
     // Fixing one failed file and pressing Convert used to resubmit the whole
     // finished batch, colliding with every output the previous run wrote.
-    const renderer = stripSource(fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8"));
-    const filter = renderer.match(/const runnable = jobs\.filter\([^)]*\)/);
-    assert.ok(filter, "expected startConversion to filter the job list");
-    assert.match(filter[0], /status !== "done"/,
-        "Convert must skip cards that already converted; Convert Again is what re-runs one");
+    // startConversion runs display.runScope (held by "the renderer runs,
+    // enables and labels Convert from the same scope", below).
+    const jobs = [
+        { id: "fixed", targetExt: "mp4", status: STATUS.PENDING },
+        { id: "done", targetExt: "mp4", status: STATUS.DONE },
+    ];
+    for (const selection of [new Set(), new Set(["fixed", "done"])]) {
+        assert.deepEqual(d.runScope(jobs, selection).map(j => j.id), ["fixed"],
+            "Convert must skip cards that already converted; Convert Again is what re-runs one");
+    }
 });
 
 // ---------------------------------------------------------------------------
@@ -714,6 +719,57 @@ test("card: the renderer takes the lock, the buttons and the reset from display.
     assert.match(renderer, /convertAgain: \(\) => \{\s*display\.reopen\(job\);/);
     assert.equal(renderer.match(/job\.status = "pending"/g)?.length ?? 0, 1,
         "only startConversion sets a card pending itself; every reset is display.reopen()");
+});
+
+// ---------------------------------------------------------------------------
+// Convert with cards selected (Will, 2026-12-04): the bar's run button says
+// how many it will run and runs only those, as Dropgate's "Upload 2 Selected".
+// Convert used to run every card whatever was selected.
+// ---------------------------------------------------------------------------
+
+const RUN_JOBS = [
+    { id: "a", targetExt: "mp4", status: STATUS.PENDING },
+    { id: "b", targetExt: "mp3", status: STATUS.PENDING },
+    { id: "c", targetExt: "png", status: STATUS.ERROR },
+    { id: "d", targetExt: "mp4", status: STATUS.DONE },
+    { id: "e", targetExt: null, status: STATUS.PENDING },
+];
+const ids = (jobs) => jobs.map(j => j.id);
+
+test("convert: with nothing selected, Convert runs every card with a format that hasn't converted", () => {
+    assert.deepEqual(ids(d.runScope(RUN_JOBS, new Set())), ["a", "b", "c"]);
+    assert.equal(d.runLabel(RUN_JOBS, new Set()), "Convert");
+});
+
+test("convert: with one card selected, Convert runs it alone and says so", () => {
+    assert.deepEqual(ids(d.runScope(RUN_JOBS, new Set(["b"]))), ["b"]);
+    assert.equal(d.runLabel(RUN_JOBS, new Set(["b"])), "Convert 1 Selected");
+});
+
+test("convert: with several selected, Convert runs those and counts them", () => {
+    assert.deepEqual(ids(d.runScope(RUN_JOBS, new Set(["a", "b", "c"]))), ["a", "b", "c"]);
+    assert.equal(d.runLabel(RUN_JOBS, new Set(["a", "b", "c"])), "Convert 3 Selected");
+    assert.deepEqual(ids(d.runScope(RUN_JOBS, new Set(["c", "a"]))), ["a", "c"], "in the cards' order");
+});
+
+test("convert: the count is what it will run, never a converted card or one without a format", () => {
+    const selection = new Set(["a", "d", "e"]);
+    assert.deepEqual(ids(d.runScope(RUN_JOBS, selection)), ["a"]);
+    assert.equal(d.runLabel(RUN_JOBS, selection), "Convert 1 Selected");
+    const nothing = new Set(["d", "e"]);
+    assert.deepEqual(d.runScope(RUN_JOBS, nothing), []);
+    assert.equal(d.runLabel(RUN_JOBS, nothing), "Convert Selected", "no number when none of them can run");
+});
+
+test("convert: the renderer runs, enables and labels Convert from the same scope", () => {
+    const renderer = stripSource(fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8"));
+    const start = renderer.slice(renderer.indexOf("async function startConversion()"));
+    assert.match(start, /^async function startConversion\(\) \{\s*const runnable = display\.runScope\(jobs, selection\);/,
+        "Convert runs the selection's cards, or every card with none selected");
+    assert.match(renderer, /canRun: display\.runScope\(jobs, selection\)\.length > 0,/);
+    assert.match(renderer, /runLabel: display\.runLabel\(jobs, selection\),/);
+    const selectionRender = renderer.slice(renderer.indexOf("function renderSelection()"), renderer.indexOf("function lockBulkControls()"));
+    assert.match(selectionRender, /renderActionBar\(\);/, "the label follows every change of selection");
 });
 
 test("dialog: a codec pick is recorded before the controls are rebuilt", () => {

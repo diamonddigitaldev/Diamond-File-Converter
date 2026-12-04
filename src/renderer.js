@@ -23,6 +23,9 @@ let converting = false;
 // Jobs handed to main and not yet back. Their format and settings were sent
 // when Convert was pressed, so nothing edited on them now would take effect.
 let inFlight = new Set();
+// The cards the last Convert sent, kept after they're back, so the bar's
+// progress and count describe that run and not cards it left alone.
+let lastRun = new Set();
 
 /** Are this card's format and options fixed: in the run, or converted until Convert Again? */
 function isLocked(job) {
@@ -638,6 +641,9 @@ function renderSelection() {
         if (tick) tick.checked = isSelected;
     }
 
+    // The bar's run button counts what's selected, so it follows every change.
+    renderActionBar();
+
     const count = selection.size;
     const bar = $("bulk-bar");
 
@@ -700,6 +706,7 @@ function renderActionBar() {
     const total = jobs.length;
     const ready = jobs.filter(j => j.targetExt).length;
     const withoutTarget = total - ready;
+    const run = jobs.filter(j => lastRun.has(j.id));
     const running = jobs.filter(j => j.status === "running").length;
     const settled = jobs.filter(j => j.status !== "pending" && j.status !== "running").length;
 
@@ -710,7 +717,7 @@ function renderActionBar() {
     // summary read "Nothing converted", which is true but reads like a failure.
     let summary;
     if (settled > 0) summary = display.summarise(jobs);
-    else if (converting) summary = `Converting ${kit.format.countOf(ready, "file")}…`;
+    else if (converting) summary = `Converting ${kit.format.countOf(run.length, "file")}…`;
     else summary = `${kit.format.countOf(total, "file")} queued`;
 
     let detail;
@@ -726,14 +733,18 @@ function renderActionBar() {
     // counts cards that *could* run, including ones already converted, and is
     // what the "still need a format" copy is derived from — so the button
     // needs its own count, or it sits enabled doing nothing once a batch has
-    // finished.
+    // finished. Its label and what it runs come from the same runScope, so
+    // "Convert 2 Selected" runs exactly those two.
     actionBar.update({
         summary,
         detail,
-        percent: display.overallProgress(jobs),
+        // A run of the selection is measured on its own cards: across every
+        // card, the ones it left alone held the bar short of 100%.
+        percent: display.overallProgress(run.length > 0 ? run : jobs),
         running: converting,
-        canRun: jobs.some(j => j.targetExt && j.status !== "done"),
+        canRun: display.runScope(jobs, selection).length > 0,
         canClear: !converting,
+        runLabel: display.runLabel(jobs, selection),
     });
     lockBulkControls();
 }
@@ -1522,7 +1533,8 @@ async function startConversion() {
     // then collided with the file the previous run had just written.
     // Re-running a finished card is what its own Convert Again button is for:
     // it sends that card back to Ready, and only that card runs again.
-    const runnable = jobs.filter(j => j.targetExt && j.status !== "done");
+    // With cards selected, only those run, as the button's label says.
+    const runnable = display.runScope(jobs, selection);
     if (runnable.length === 0) return;
 
     // Frame extraction can write thousands of files from one click, and the
@@ -1542,6 +1554,7 @@ async function startConversion() {
 
     converting = true;
     inFlight = new Set(runnable.map(j => j.id));
+    lastRun = new Set(inFlight);
     for (const job of runnable) {
         job.status = "pending";
         job.progress = 0;

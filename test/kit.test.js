@@ -144,6 +144,15 @@ test("the shared parts are the kit's: no toast, prompt, drop zone, action bar or
     }
 });
 
+test("the kit's action bar can change Convert's words, so \"Convert 2 Selected\" is shown", () => {
+    // A kit whose update() has no runLabel ignores it without a word: the
+    // button would keep saying "Convert" while running only the selection.
+    // electron-kit #90 added it; this fails on any kit before it.
+    const kitPage = fs.readFileSync(require.resolve("@diamonddigitaldev/electron-kit/page/kit.js"), "utf8");
+    assert.match(kitPage, /function update\(\{[^}]*\brunLabel\b[^}]*\} = \{\}\)/,
+        "update DFC's electron-kit to a version whose actionBar().update() takes runLabel");
+});
+
 test("the Title Case slips DESIGN.md lists are fixed: buttons and titles are Title Case", () => {
     const text = read("renderer.js") + read("index.html");
     for (const slip of ["Bulk edit", "Add more", "Write them", "Show in folder", "Open folder", "Show them", "Advanced options", "That is a lot of images", "Folder options"]) {

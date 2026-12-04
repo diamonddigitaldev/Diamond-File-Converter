@@ -2948,3 +2948,50 @@ One thing Will found on beta.8:
 - [ ] When the join ends, everything is back at full strength and you are
       still where you scrolled to.
 - [ ] Look at it in both light and dark themes.
+
+## Convert says how many selected cards it will run (2026-12-04)
+
+Will asked for this alongside the same change in Dropgate ("Upload 2 Selected"):
+
+- **Convert ran every card even with some selected,** while the bulk bar
+  beside it already said "Convert selected to". Now a selection means the same
+  to both: with cards selected, Convert runs only those, and its button says
+  how many, such as **Convert 3 Selected**. With nothing selected it says
+  **Convert** and runs every card, as before.
+- **The count is what it will run.** A selected card that has already
+  converted, or has no format yet, isn't counted. If none of the selected cards
+  can run, the button says **Convert Selected** and is disabled.
+- **The bar's progress and "Converting N files…" describe the run,** not every
+  card in the list, so converting two of four ends at 100%.
+
+> **Status: not yet run by hand.** Needs the electron-kit release that adds
+> the action bar's `runLabel` (electron-kit #90); until DFC is on it, the
+> button can't change its words. Driven once in the running app on 2026-12-04,
+> with #90's change put into DFC's installed kit by hand: four WAVs to MP3,
+> two ticked, the button read Convert 1 Selected then Convert 2 Selected,
+> only those two converted and only their MP3s were written, the bar ended
+> full, the two converted cards still selected read Convert Selected
+> (disabled), Deselect gave Convert, and Ctrl+A gave Convert 2 Selected.
+
+### Convert with cards selected
+
+- [ ] Add four files and choose a format for all of them in the bulk bar. The
+      button says **Convert**.
+- [ ] Tick one card. The button says **Convert 1 Selected**, and the bulk bar
+      says **Convert selected to**.
+- [ ] Tick another. The button says **Convert 2 Selected**. Shift-click and
+      Ctrl+A change the count the same way.
+- [ ] Press it. Only the two selected cards convert; the other two stay
+      **Ready**, and only two new files are written. The bar ends full and
+      the summary says 2 files converted.
+- [ ] With the two converted cards still selected, the button says **Convert
+      Selected** and is disabled.
+- [ ] Press **Deselect**. The button says **Convert** again, and pressing it
+      converts the two left.
+- [ ] Select a converted card and a card with no format: the button says
+      **Convert Selected**, disabled. Add a Ready card to the selection: it
+      says **Convert 1 Selected**.
+- [ ] While a conversion runs, the button is **Cancel**, as before.
+- [ ] The button grows and shrinks with its words without pushing anything
+      off the bar, at the window's smallest size too.
+- [ ] Look at it in both light and dark themes.
