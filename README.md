@@ -21,18 +21,18 @@
 
 ## Features
 
-- <b>Audio Conversion</b> | Convert between MP3, WAV, FLAC, OGG, AAC, M4A, OPUS, and WMA.
-- <b>Video Conversion</b> | Convert between MP4, MKV, WebM, AVI, MOV, WMV, and FLV.
-- <b>Image Conversion</b> | Convert between JPG, PNG, WebP, GIF, BMP, and TIFF.
-- <b>Drag & Drop</b> | Drop a file onto the app or use the file browser to get started.
-- <b>Bundled FFmpeg</b> | No system installs required — FFmpeg is included with the app.
-- <b>Modern UI</b> | Clean, minimal interface with dark mode support.
+- <b>Audio Conversion</b> - Convert between MP3, WAV, FLAC, OGG, AAC, M4A, OPUS and WMA.
+- <b>Video Conversion</b> - Convert between MP4, MKV, WebM, AVI, MOV, WMV and FLV.
+- <b>Image Conversion</b> - Convert between JPG, PNG, WebP, GIF, BMP and TIFF.
+- <b>Drag & Drop</b> - Drop a file onto the app, or pick one with the file browser.
+- <b>Bundled FFmpeg</b> - FFmpeg comes with the app, so there is nothing to install.
+- <b>Simple Interface</b> - A clean, minimal window with dark mode.
 
 ## Installation
 
 1. Download the latest release from the [releases page](https://github.com/diamonddigitaldev/Diamond-File-Converter/releases).
 2. Run the installer and follow the on-screen instructions.
-3. Launch Diamond File Converter and start converting!
+3. Launch Diamond File Converter and start converting.
 
 ## Usage
 
