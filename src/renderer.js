@@ -23,9 +23,11 @@ let converting = false;
 // Jobs handed to main and not yet back. Their format and settings were sent
 // when Convert was pressed, so nothing edited on them now would take effect.
 let inFlight = new Set();
-// The cards the last Convert sent, kept after they're back, so the bar's
-// progress and count describe that run and not cards it left alone.
-let lastRun = new Set();
+// The jobs the last Convert sent, kept after they're back, so the bar's
+// progress and count describe that run and not cards it left alone. The jobs
+// themselves, not their ids: removing a card doesn't stop its conversion, and
+// the bar still counts it. Forgotten once cards are added or removed at rest.
+let lastRun = [];
 
 /** Are this card's format and options fixed: in the run, or converted until Convert Again? */
 function isLocked(job) {
@@ -104,6 +106,7 @@ function addFiles(filePaths, mirrorRoot = null) {
     }
 
     if (added > 0) {
+        if (!converting) lastRun = [];
         render();
         probeNewJobs();
     }
@@ -291,8 +294,12 @@ function removeJobs(ids) {
     const set = new Set(ids);
     jobs = jobs.filter(j => !set.has(j.id));
     selection = display.pruneSelection(selection, orderedIds());
+    if (!converting) lastRun = [];
     render();
 }
+
+/** A job by its id, among the cards or in the run, whose cards may have been removed. */
+const findJob = (id) => jobs.find(j => j.id === id) ?? lastRun.find(j => j.id === id);
 
 // Enough images that writing them without asking would be a nasty surprise.
 const FRAME_CONFIRM_THRESHOLD = 1000;
@@ -706,8 +713,7 @@ function renderActionBar() {
     const total = jobs.length;
     const ready = jobs.filter(j => j.targetExt).length;
     const withoutTarget = total - ready;
-    const run = jobs.filter(j => lastRun.has(j.id));
-    const running = jobs.filter(j => j.status === "running").length;
+    const running = lastRun.filter(j => j.status === "running").length;
     const settled = jobs.filter(j => j.status !== "pending" && j.status !== "running").length;
 
     // Once anything has finished, the outcome is what matters. This used to be
@@ -715,7 +721,7 @@ function renderActionBar() {
     // "1 file queued" — describing files that had just been converted as still
     // waiting. And while a run was under way with nothing finished yet, the
     // summary read "Nothing converted", which is true but reads like a failure.
-    const summary = display.barSummary(jobs, run, converting);
+    const summary = display.barSummary(jobs, lastRun, converting);
 
     let detail;
     if (converting) detail = `${running} running`;
@@ -737,7 +743,7 @@ function renderActionBar() {
         detail,
         // A run of the selection is measured on its own cards: across every
         // card, the ones it left alone held the bar short of 100%.
-        percent: display.overallProgress(run.length > 0 ? run : jobs),
+        percent: display.overallProgress(lastRun.length > 0 ? lastRun : jobs),
         running: converting,
         canRun: display.runScope(jobs, selection).length > 0,
         canClear: !converting,
@@ -1551,7 +1557,7 @@ async function startConversion() {
 
     converting = true;
     inFlight = new Set(runnable.map(j => j.id));
-    lastRun = new Set(inFlight);
+    lastRun = runnable;
     for (const job of runnable) {
         job.status = "pending";
         job.progress = 0;
@@ -2312,6 +2318,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         clear: {
             onClick: () => {
                 jobs = [];
+                lastRun = [];
                 clearSelection();
                 render();
             },
@@ -2409,14 +2416,14 @@ api.onJobProgress(({ jobId, percent }) => {
         if (joinProgress) setJoinProgress(typeof percent === "number" ? percent : null);
         return;
     }
-    const job = jobs.find(j => j.id === jobId);
+    const job = findJob(jobId);
     if (!job) return;
     job.progress = percent;
     updateCard(job);
 });
 
 api.onJobStatus(({ jobId, status }) => {
-    const job = jobs.find(j => j.id === jobId);
+    const job = findJob(jobId);
     if (!job || status === undefined) return;
     if (status === "running") {
         job.status = "running";

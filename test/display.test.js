@@ -776,6 +776,17 @@ test("convert: the bar's words describe the run while it runs, and every card on
     assert.equal(d.barSummary(jobs, run, false), "2 Files Converted · 1 Failed");
 });
 
+test("convert: the run keeps its jobs when their cards are removed, and is forgotten when the list changes at rest", () => {
+    const renderer = stripSource(fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8"));
+    const body = (name) => renderer.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))[0];
+    // As ids looked up in the cards, removing two that were converting left "Converting 0 files…".
+    assert.match(body("startConversion"), /lastRun = runnable;/);
+    assert.ok(!/jobs\.filter\(j => lastRun/.test(renderer));
+    assert.equal(renderer.match(/const job = findJob\(jobId\);/g)?.length, 2, "progress and status reach a removed card's job");
+    // Kept, it held the bar at 100% with new cards waiting.
+    for (const name of ["addFiles", "removeJobs"]) assert.match(body(name), /if \(!converting\) lastRun = \[\];/, name);
+});
+
 test("convert: the renderer runs, enables and labels Convert from the same scope", () => {
     const renderer = stripSource(fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8"));
     const start = renderer.slice(renderer.indexOf("async function startConversion()"));
@@ -783,7 +794,8 @@ test("convert: the renderer runs, enables and labels Convert from the same scope
         "Convert runs the selection's cards, or every card with none selected");
     assert.match(renderer, /canRun: display\.runScope\(jobs, selection\)\.length > 0,/);
     assert.match(renderer, /runLabel: display\.runLabel\(jobs, selection\),/);
-    assert.match(renderer, /const summary = display\.barSummary\(jobs, run, converting\);/);
+    assert.match(renderer, /const summary = display\.barSummary\(jobs, lastRun, converting\);/);
+    assert.match(renderer, /percent: display\.overallProgress\(lastRun\.length > 0 \? lastRun : jobs\),/);
     const selectionRender = renderer.slice(renderer.indexOf("function renderSelection()"), renderer.indexOf("function lockBulkControls()"));
     assert.match(selectionRender, /renderActionBar\(\);/, "the label follows every change of selection");
 });

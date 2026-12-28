@@ -2991,6 +2991,9 @@ Will asked for this alongside the same change in Dropgate ("Upload 2 Selected"):
       **Convert Selected**, disabled. Add a Ready card to the selection: it
       says **Convert 1 Selected**.
 - [ ] While a conversion runs, the button is **Cancel**, as before.
+- [ ] Remove a card while it converts. The bar still counts it until the run
+      ends.
+- [ ] After a run, add another file. The bar drops back from full.
 - [ ] The button grows and shrinks with its words without pushing anything
       off the bar, at the window's smallest size too.
 - [ ] Look at it in both light and dark themes.
