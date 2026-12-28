@@ -306,7 +306,7 @@
                 <label class="form-label" for="jm-iquality">Quality</label>
                 <div class="d-flex align-items-center gap-2">
                   <input id="jm-iquality" class="form-range" type="range">
-                  <span id="jm-iquality-value" class="small text-body-secondary" style="min-width:3.5rem"></span>
+                  <span id="jm-iquality-value" class="range-value small text-body-secondary"></span>
                 </div>
                 <div id="jm-iquality-note" class="form-text"></div>
               </div>
@@ -322,10 +322,10 @@
 
               <div id="jm-frames-choice" class="frame-choice d-none" role="group" aria-label="How many frames">
                 <button type="button" class="frame-choice-btn selected" data-frame-mode="frames" aria-pressed="true">
-                  Every frame in the range
+                  Frames in Range
                 </button>
                 <button type="button" class="frame-choice-btn" data-frame-mode="thumbnail" aria-pressed="false">
-                  A single frame
+                  Single Frame
                 </button>
               </div>
 
@@ -334,14 +334,17 @@
                      a span sits in the clip; these say precisely where it is,
                      and take a typed time for anything a drag cannot reach. -->
                 <div class="trim-fields">
-                  <div class="trim-field">
+                  <div class="trim-field" id="jm-trim-start-field" data-handle="start">
                     <label class="form-label" for="jm-trim-start-input" id="jm-trim-start-name">Start</label>
                     <input id="jm-trim-start-input" class="form-control form-control-sm trim-input"
                            type="text" inputmode="decimal" spellcheck="false" autocomplete="off"
                            aria-describedby="jm-trim-error">
                   </div>
                   <span id="jm-trim-kept" class="trim-kept text-body-secondary"></span>
-                  <div class="trim-field trim-field-end" id="jm-trim-end-field">
+                  <!-- Never seen: the longest that line can be for this file,
+                       which decides whether it goes on one line or two. -->
+                  <span id="jm-trim-kept-ruler" class="trim-kept kept-ruler" aria-hidden="true"></span>
+                  <div class="trim-field trim-field-end" id="jm-trim-end-field" data-handle="end">
                     <label class="form-label" for="jm-trim-end-input">End</label>
                     <input id="jm-trim-end-input" class="form-control form-control-sm trim-input"
                            type="text" inputmode="decimal" spellcheck="false" autocomplete="off"
@@ -358,19 +361,11 @@
                        tabindex="0" role="slider" aria-label="Trim end"></div>
                 </div>
                 <!-- Under the slider, each frame beneath the end of the span it
-                     shows, so the picture sits where the hand already is. -->
-                <div id="jm-frame-previews" class="frame-previews d-none">
-                  <figure class="frame-preview">
-                    <img id="jm-frame-start" alt="">
-                    <figcaption id="jm-frame-start-cap">First frame</figcaption>
-                  </figure>
-                  <figure class="frame-preview" id="jm-frame-end-wrap">
-                    <img id="jm-frame-end" alt="">
-                    <figcaption id="jm-frame-end-cap">Last frame</figcaption>
-                  </figure>
-                </div>
+                     shows, so the picture sits where the hand already is.
+                     A single frame's goes over it (layOutTrim()). -->
+                <div id="jm-frame-previews" class="frame-previews d-none"></div>
                 <div class="form-text" id="jm-trim-help">Drag either end, or type an exact time. It moves in whole seconds; hold <kbd>Shift</kbd> for finer steps.</div>
-                <div id="jm-frames-estimate" class="form-text d-none"></div>
+                <div id="jm-trim-copy-note" class="form-text d-none">Copying can keep a few extra frames.</div>
               </div>
               <div id="jm-trim-unavailable" class="form-text d-none">
                 Duration is not known for this file, so it cannot be trimmed.
@@ -404,6 +399,7 @@
          global. -->
     <script src="../node_modules/@diamonddigitaldev/electron-kit/page/kit.js"></script>
     <script src="core/display.js"></script>
+    <script src="frame-view.js"></script>
     <script src="renderer.js"></script>
 </body>
 </html>

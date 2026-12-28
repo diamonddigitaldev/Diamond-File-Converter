@@ -1,0 +1,207 @@
+"use strict";
+
+// The frames at either end of a trim, as the conversion will cut them.
+//
+// Working out which frame a time lands on from the frame rate is wrong for any
+// file whose frames aren't evenly spaced, and now and then for one whose are.
+// So the pictures come out of ffmpeg together with each frame's own timestamp,
+// in one run, and the frames a trim keeps are picked from those with the same
+// arithmetic ffmpeg-args.js's command leads ffmpeg to: seek to `-ss`, then keep
+// every frame before `trim=end`. What is shown is what is written.
+
+const { spawn } = require("child_process");
+
+// How far to look for frames when none are where the frame rate says, each a
+// multiple of the last: a screen recording can hold one frame for a minute.
+const WIDEN = 6;
+const MAX_TRIES = 6;
+const DEFAULT_STEP = 0.04;
+const TIMEOUT_MS = 20000;   // for everything one request decodes
+
+/** Seconds to whole microseconds, by way of the millisecond the command is written to. */
+const toMicros = (seconds) => Math.round(Number(seconds) * 1000) * 1000;
+
+/** ffmpeg's own rounding of a time to a stream's clock: to the nearest tick, halves away from zero. */
+function toTicks(micros, { num, den }) {
+    const ticks = Math.floor((Math.abs(micros) * den) / (num * 1e6) + 0.5);
+    return micros < 0 ? -ticks : ticks;
+}
+
+/** The stretch of a source to decode: every frame with its time on stderr, and its picture on stdout. */
+function buildWindowArgs({ inputPath, from = 0, to = null, limit = null, width, height }) {
+    const args = ["-hide_banner", "-nostdin"];
+    if (from > 0) args.push("-ss", String(from));
+    if (to != null) args.push("-t", String(Math.max(0.001, Math.round((to - from) * 1000) / 1000)));
+    // Renumbered once their times are read: unevenly spaced frames can share a
+    // tick of the encoder's clock, and the second of a pair would be dropped.
+    args.push("-i", inputPath, "-an", "-sn", "-dn",
+        "-vf", `showinfo=checksum=0,settb=1/25,setpts=N,scale=w='min(${width},iw)':h='min(${height},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`);
+    if (limit != null) args.push("-frames:v", String(limit));
+    args.push("-fps_mode", "passthrough", "-enc_time_base", "1/25", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "-");
+    return args;
+}
+
+/** What showinfo said: the stream's clock, the file's start, and each frame's tick. */
+function parseWindowLog(log) {
+    const clock = /\[Parsed_showinfo[^\]]*\] config in time_base: (\d+)\/(\d+)/.exec(log);
+    if (!clock) return null;
+    // Kept as microseconds: it is what ffmpeg adds to a seek.
+    const start = /^\s+Duration: .*?, start: (-?\d+)\.(\d{6})/m.exec(log);
+    const startMicros = start ? Number(`${start[1]}${start[2]}`) : 0;
+    const ticks = [...log.matchAll(/^\[Parsed_showinfo[^\]]*\] n: *\d+ pts: *(-?\d+|NOPTS)/gm)].map(m => Number(m[1]));
+    return { clock: { num: Number(clock[1]), den: Number(clock[2]) }, startMicros, ticks };
+}
+
+/** Split a run of JPEGs. An end marker can't occur inside a picture's data, so one followed by a start is a join. */
+function splitJpegs(buffer) {
+    const out = [];
+    let at = 0;
+    while (at < buffer.length) {
+        const next = buffer.indexOf(Buffer.from([0xff, 0xd9, 0xff, 0xd8]), at);
+        const end = next === -1 ? buffer.length : next + 2;
+        out.push(buffer.subarray(at, end));
+        at = end;
+    }
+    return out;
+}
+
+/** Run one window. Null when ffmpeg failed or ran past `deadline`. */
+function decodeWindow(ffmpegPath, request, deadline) {
+    return new Promise((resolve) => {
+        const child = spawn(ffmpegPath, buildWindowArgs(request), { windowsHide: true });
+        const pictures = [], log = [];
+        // A pathological source must not leave an ffmpeg running behind a
+        // dialog the user has already closed.
+        const timer = setTimeout(() => child.kill(), Math.max(0, deadline - Date.now()));
+        child.stdout.on("data", (chunk) => pictures.push(chunk));
+        child.stderr.on("data", (chunk) => log.push(chunk));
+        const finish = (value) => {
+            clearTimeout(timer);
+            resolve(value);
+        };
+        child.on("error", () => finish(null));
+        child.on("close", (code) => {
+            if (code !== 0) return finish(null);
+            const read = parseWindowLog(Buffer.concat(log).toString("utf8"));
+            // A stretch with no frame in it at all never gets as far as a clock.
+            if (!read) return finish(pictures.length === 0 ? { frames: [] } : null);
+            // The decoded times are counted from the seek point; back to the source's own.
+            const offset = toTicks((request.from > 0 ? toMicros(request.from) : 0) + read.startMicros, read.clock);
+            const jpegs = splitJpegs(Buffer.concat(pictures));
+            // A picture against another frame's time is worse than none.
+            if (request.limit == null && jpegs.length !== read.ticks.length) return finish(null);
+            const frames = read.ticks.slice(0, jpegs.length)
+                .map((tick, i) => ({ tick: tick + offset, jpeg: jpegs[i] }))
+                .filter(f => Number.isFinite(f.tick));
+            finish({ ...read, frames });
+        });
+    });
+}
+
+/** Which frames `start` and `end` keep, as a test on a frame's tick. Null means that end was never moved. */
+function keeper({ clock, startMicros }, start, end) {
+    const origin = toTicks((start > 0 ? toMicros(start) : 0) + startMicros, clock);
+    const length = end == null ? Infinity : toTicks(toMicros(end - (start ?? 0)), clock);
+    return {
+        from: (tick) => !(start > 0) || tick >= origin,
+        before: (tick) => tick - origin < length,
+    };
+}
+
+const secondsOf = (tick, { clock, startMicros }) => (tick * clock.num) / clock.den - startMicros / 1e6;
+const floorMs = (seconds) => Math.max(0, Math.floor(seconds * 1000 + 1e-3) / 1000);
+
+/**
+ * The frame at one end of a trim, and `around` frames either side of it.
+ *
+ * @param {string} ffmpegPath
+ * @param {object} request
+ * @param {string} request.inputPath
+ * @param {"start"|"end"} request.which   the first frame kept, or the last
+ * @param {number|null} request.start     the trim, as the job carries it
+ * @param {number|null} request.end
+ * @param {number} request.duration       the source's length, in seconds
+ * @param {number|null} [request.fps]     roughly how far apart its frames are
+ * @param {number} [request.around]       neighbours wanted on each side
+ * @returns {Promise<null | {
+ *   frames: { point: number|null, time: number, jpeg: Buffer }[],
+ *   index: number,    // the frame kept; -1 when the trim keeps none
+ *   opens: boolean,   // frames[0] is the source's first
+ *   closes: boolean,  // the last of frames is the source's last
+ * }>}  A frame's `point` is where this end of the trim goes to make it the one
+ *      kept: null for the end of the source.
+ */
+async function framesAt(ffmpegPath, request) {
+    const deadline = Date.now() + TIMEOUT_MS;
+    const { inputPath, which, duration, around = 0, width = 640, height = 360 } = request;
+    const start = request.start > 0 ? request.start : null;
+    const end = request.end ?? null;
+    const step = request.fps > 0 ? 1 / request.fps : DEFAULT_STEP;
+    const point = which === "start" ? (start ?? 0) : (end ?? duration);
+
+    // A frame to spare on each side, since a point rarely sits right on one.
+    let back = (around + (which === "end" ? 2.5 : around > 0 ? 1.5 : 0)) * step;
+    let ahead = (around + 2.5) * step;
+    for (let tries = 0; tries < MAX_TRIES; tries++) {
+        const from = floorMs(point - back);
+        const to = point + ahead < duration ? floorMs(point + ahead) : null;
+        const alone = around === 0 && which === "start" && back === 0;
+        const read = await decodeWindow(ffmpegPath, { inputPath, from, to: alone ? null : to, limit: alone ? 1 : null, width, height }, deadline);
+        if (!read) return null;
+
+        const { frames } = read;
+        const kept = frames.length > 0 ? keeper(read, start, end) : null;
+        const index = which === "start"
+            ? frames.findIndex(f => kept.from(f.tick) && kept.before(f.tick))
+            : frames.findLastIndex(f => kept.from(f.tick) && kept.before(f.tick));
+        const opens = from === 0;
+        const closes = !alone && to === null;
+        // None is an answer only once everything that could hold one has been seen.
+        const settled = index !== -1 || (which === "start" ? alone || closes : opens || from <= (start ?? 0));
+        const behind = index === -1 ? 0 : index;
+        const beyond = index === -1 ? 0 : frames.length - 1 - index;
+        // The end needs the frame after each one shown, to say where it stops.
+        const wantBeyond = around + (which === "end" && around > 0 ? 1 : 0);
+        const enoughBack = opens || behind >= around;
+        const enoughAhead = alone || closes || beyond >= wantBeyond;
+        if ((settled && enoughBack && enoughAhead) || tries === MAX_TRIES - 1) {
+            const lo = index === -1 ? 0 : Math.max(0, index - around);
+            const hi = index === -1 ? 0 : Math.min(frames.length, index + around + 1);
+            const shown = frames.slice(lo, hi).map((f, i) => ({
+                time: secondsOf(f.tick, read),
+                point: which === "start" ? startPoint(frames, lo + i, read) : endPoint(frames, lo + i, read, start, closes),
+                jpeg: f.jpeg,
+            }));
+            return { frames: shown, index: index === -1 ? -1 : index - lo, opens: opens && lo === 0, closes: closes && hi === frames.length };
+        }
+        if (!settled) { if (which === "start") ahead *= WIDEN; else back *= WIDEN; }
+        if (!enoughBack) back *= WIDEN;
+        if (!enoughAhead) ahead *= WIDEN;
+    }
+    return null;
+}
+
+/**
+ * Where the start goes to keep a frame first. Down to the millisecond the
+ * command carries, never up: a start past a frame's own time drops the frame.
+ */
+function startPoint(frames, i, read) {
+    return floorMs(secondsOf(frames[i].tick, read));
+}
+
+/** Where the end goes to keep a frame last: the time of the one after it, or null for the source's own end. */
+function endPoint(frames, i, read, start, closes) {
+    const next = frames[i + 1];
+    if (!next) return closes ? null : floorMs(secondsOf(frames[i].tick, read) + DEFAULT_STEP);
+    const at = secondsOf(next.tick, read);
+    const middle = (at + secondsOf(frames[i].tick, read)) / 2;
+    // A coarse clock (an AVI's ticks once a frame) can round the next frame's
+    // own time to the wrong side; halfway between the two never lands there.
+    for (const point of [floorMs(at), floorMs(at) + 0.001, floorMs(middle)]) {
+        const kept = keeper(read, start, point);
+        if (kept.before(frames[i].tick) && !kept.before(next.tick)) return Math.round(point * 1000) / 1000;
+    }
+    return floorMs(at);
+}
+
+module.exports = { framesAt, buildWindowArgs, parseWindowLog, splitJpegs, toTicks, keeper };

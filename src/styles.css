@@ -526,6 +526,21 @@ a {
     padding-bottom: 0.35rem;
     font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    text-align: center;
+}
+
+/* "covering 0:04.84 · about 121 images", broken at the dot where it can't fit. */
+.trim-kept .dot { white-space: pre; }
+.trim-kept.stacked > span { display: block; }
+.trim-kept.stacked > .dot { display: none; }
+#jm-trim-wrap .trim-fields { position: relative; }
+.kept-ruler { position: absolute; visibility: hidden; white-space: pre; pointer-events: none; }
+
+#jm-trim-wrap > .form-text, .join-clip-trim > .form-text {
+    max-width: none;
+    text-align: center;
+    text-wrap: balance;
 }
 
 /* Inset by a handle's width each side, because each handle sits wholly
@@ -597,6 +612,9 @@ a {
     outline: none;
     box-shadow: 0 0 0 0.2rem rgba(var(--accent-rgb), 0.35);
 }
+
+/* The end that isn't being worked on steps back. */
+.trim-slider:not(.single) .trim-thumb.other { opacity: 0.55; }
 
 /* Held Shift means a finer drag; the cursor says so. */
 .trim-slider.fine .trim-thumb:active { cursor: crosshair; }
@@ -749,12 +767,6 @@ a {
     margin: 0.5rem 0 0.25rem;
 }
 
-/* Centred when there is only one, so a single-frame choice does not sit
-   awkwardly against the left edge. */
-.frame-previews:has(.frame-preview.d-none) {
-    justify-content: center;
-}
-
 .frame-preview {
     margin: 0;
     text-align: center;
@@ -771,12 +783,158 @@ a {
     border: 1px solid var(--bs-border-color);
     background-color: var(--bs-tertiary-bg);
     object-fit: contain;
+    transition: opacity var(--dur-micro) var(--ease-micro);
 }
 
 /* Nothing decoded yet, or a source that will not give up a frame. The box holds
    its place so the dialog does not jump when one arrives. */
 .frame-preview img:not([src]) {
     min-width: 96px;
+}
+
+/* Each picture is a button that opens it enlarged. */
+.frame-open {
+    position: relative;
+    display: block;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    overflow: hidden;
+    cursor: zoom-in;
+}
+.frame-open:hover img { border-color: var(--accent); }
+.frame-open:focus-visible {
+    outline: var(--focus-ring-width) solid var(--accent-text);
+    outline-offset: var(--focus-ring-offset);
+}
+
+/* Dark in both themes: it sits on a picture, not on the page. */
+.frame-open-icon {
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: rgb(0 0 0 / 0.65);
+    color: #fff;
+}
+.frame-open-icon .material-icons-round { font-size: 16px; }
+
+/* Waiting for the next picture: the last one stays, blurred under a spinner. */
+.frame-wait, .frame-failed { position: absolute; inset: 0; display: none; place-items: center; }
+.frame-wait > span {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: rgb(0 0 0 / 0.65);
+    color: #fff;
+}
+.frame-open .frame-wait > span { width: 30px; height: 30px; }
+.frame-preview.waiting img { opacity: 0.55; filter: blur(2px); }
+.frame-preview.waiting .frame-wait { display: grid; }
+/* A portrait picture is too narrow for both. */
+.frame-preview.waiting .frame-open-icon { visibility: hidden; }
+
+/* Advanced Options has the room for larger pictures than Join's open clip:
+   224px each, or half the row where that's narrower. */
+#jm-frame-previews { container-type: inline-size; }
+#jm-trim-wrap:not(.single-frame) .frame-preview img {
+    --w: min(224px, 50cqw - 4px);
+    height: calc(var(--w) * 9 / 16);
+    max-width: var(--w);
+}
+#jm-trim-wrap:not(.single-frame) .frame-preview img:not([src]) { min-width: var(--w); }
+
+/* One frame: a large picture over the slider, and its time under it. The height
+   is kept whatever the video's shape, so nothing moves from file to file. */
+#jm-trim-wrap.single-frame {
+    figcaption, .trim-kept { display: none; }
+    .frame-previews { justify-content: center; align-items: center; height: 180px; margin: 0; }
+    .frame-preview img { height: auto; max-height: 180px; max-width: 100%; }
+    .frame-preview img:not([src]) { width: 320px; height: 180px; }
+    .trim-slider { margin-block: 0.35rem 0; }
+    .trim-fields { justify-content: center; margin-top: 0.35rem; }
+    .trim-field { display: flex; align-items: center; gap: 0.4rem; }
+    .trim-field .form-label { margin: 0 0.25rem 0 0; font-size: 0.8rem; }
+    .trim-field .trim-input { text-align: center; }
+}
+
+/* The same height for a range and a single frame, so nothing under them moves
+   when switching. The dialog is wider from 992px, and its hint takes one line. */
+#jm-trim-wrap.frames { min-height: 303px; }
+@media (min-width: 992px) {
+    #jm-trim-wrap.frames { min-height: 282px; }
+}
+
+.frame-step { display: grid; place-items: center; width: 31px; height: 31px; padding: 0; }
+.frame-step .material-icons-round { font-size: 20px; }
+
+/* ── The enlarged frame ──────────────────────────────────────────────────── */
+
+/* The kit's form dialog, wide: as wide as the picture can be with the rest of
+   the dialog under it, so a short window never scrolls. --ar is the picture's
+   shape, and --chrome everything that isn't the picture. */
+.kit-dialog.frame-dialog {
+    /* Chromium turns text selection back on in every modal dialog, whatever the page says. */
+    user-select: none;
+    --chrome: 253px;
+    width: clamp(560px, calc((100vh - var(--chrome)) * var(--ar) + 2rem), calc(100vw - 2rem));
+    max-width: none;
+    max-height: calc(100vh - 1rem);
+}
+.frame-dialog .kit-dialog-body { padding-bottom: 0.25rem; gap: 0.5rem; }
+.frame-dialog .kit-dialog-footer { flex-wrap: nowrap; }
+.frame-dialog .kit-dialog-footer > .btn { flex: none; }
+.frame-dialog .kit-dialog-footer > .form-text {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+    margin: 0 0.75rem 0 0.25rem;
+    text-wrap: balance;
+}
+
+.frame-stage {
+    position: relative;
+    height: min(calc(100vh - var(--chrome)), calc((100vw - 4rem) / var(--ar)));
+    border-radius: var(--radius-control);
+    background: var(--bs-tertiary-bg);
+    overflow: hidden;
+}
+.frame-stage img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    transition: opacity var(--dur-micro) var(--ease-micro);
+}
+.frame-stage img:not([src]) { visibility: hidden; }
+.frame-stage.rough img { filter: blur(3px); }
+.frame-stage.waiting img { opacity: 0.55; filter: blur(3px); }
+.frame-stage.failed img { visibility: hidden; }
+.frame-stage.waiting .frame-wait, .frame-stage.failed .frame-failed { display: grid; }
+.frame-failed { color: var(--bs-secondary-color); font-size: 0.875rem; }
+
+.frame-dialog .trim-slider { margin-block: 0; }
+.frame-controls { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.frame-controls.alone { justify-content: center; }
+.frame-controls .frame-choice { margin: 0; }
+.frame-controls .frame-choice-btn { padding-inline: 0.9rem; }
+.frame-time { display: flex; align-items: center; gap: 0.4rem; }
+.frame-time label { margin: 0 0.25rem 0 0; font-size: 0.8rem; color: var(--bs-secondary-color); }
+.frame-time .trim-input { text-align: center; }
+
+/* A slider's number, at the row's right edge, as wide as its longest. */
+.range-value {
+    flex: none;
+    width: calc(var(--digits, 3) * 1ch);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
 }
 
 /* The count of images a conversion is about to write. A button, because the

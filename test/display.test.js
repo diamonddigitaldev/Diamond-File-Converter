@@ -24,9 +24,9 @@ const TARGETS = Object.fromEntries(
 test("display: a timecode keeps the fraction a duration rounds away", () => {
     assert.equal(d.formatTimecode(65), "1:05");
     assert.equal(d.formatTimecode(65.04), "1:05.04");
-    assert.equal(d.formatTimecode(3723.5), "1:02:03.5");
+    assert.equal(d.formatTimecode(3723.5), "1:02:03.50", "two places at least, so times line up");
     assert.equal(d.formatTimecode(1.0344), "0:01.034", "to the millisecond, no further");
-    assert.equal(d.formatTimecode(0.7000000000000001), "0:00.7", "float noise is not a fraction");
+    assert.equal(d.formatTimecode(0.7000000000000001), "0:00.70", "float noise is not a fraction");
     assert.equal(d.formatTimecode(null), null);
     assert.equal(d.formatTimecode(-1), null);
 });
@@ -85,6 +85,10 @@ test("trim: a step is a second, or with Shift a frame of video and a tenth of an
     assert.equal(d.trimStep({ ok: true, hasVideo: false, video: null }, true), 0.1);
     assert.equal(d.trimStep(SONG_WITH_ART, true), 0.1, "cover art has no frames to step through");
     assert.equal(d.trimStep(null, true), 0.1);
+    // 29.97 is a rounding of 30000/1001, and an hour in, the two are 3.6ms apart:
+    // enough to put the start just past the frame it was meant for.
+    const ntsc = { ok: true, hasVideo: true, video: { fps: 29.97, fpsExact: { num: 30000, den: 1001 } } };
+    assert.equal(d.trimStep(ntsc, true), 1001 / 30000);
 });
 
 test("trim: an ordinary drag lands on whole seconds, never a fraction", () => {
@@ -361,6 +365,8 @@ test("the renderer only reaches display through the global it exports", () => {
     const srcs = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map(m => m[1]);
 
     const displayAt = srcs.findIndex(s => s.endsWith("core/display.js"));
+    assert.ok(srcs.indexOf("frame-view.js") > displayAt && srcs.indexOf("frame-view.js") < srcs.indexOf("renderer.js"),
+        "renderer.js uses frame-view.js as it loads");
     const rendererAt = srcs.findIndex(s => s.endsWith("renderer.js"));
 
     assert.ok(displayAt !== -1, "index.html must load core/display.js");
@@ -404,7 +410,7 @@ function stripSource(code) {
 test("no inline pluralisation ternaries remain in the UI code", () => {
     // Catches the `n === 1 ? "file" : "files"` shape that caused the bugs.
     const pattern = /\?\s*["'](\w+)["']\s*:\s*["']\1s["']/;
-    for (const rel of ["src/renderer.js", "src/core/display.js"]) {
+    for (const rel of ["src/renderer.js", "src/frame-view.js", "src/core/display.js"]) {
         const code = stripSource(fs.readFileSync(path.join(__dirname, "..", rel), "utf8"));
         const hit = code.match(pattern);
         assert.equal(hit, null,
@@ -597,6 +603,7 @@ test("dialog: settings summary describes only what was changed", () => {
     assert.equal(d.summariseSettings({ image: { quality: 3 } }), "q3");
     assert.equal(d.summariseSettings({ trim: { start: 5, end: 65 } }), "trim 0:05–1:05");
     assert.equal(d.summariseSettings({ trim: { start: 5 } }), "trim 0:05–end");
+    assert.equal(d.summariseSettings({ trim: { start: 4, end: 8.4 } }), "trim 0:04–0:08.40", "exactly, not to the second");
     assert.equal(d.summariseSettings({ output: { nameTemplate: "{name}-web" } }), "renamed");
     assert.equal(d.summariseSettings({ output: { nameTemplate: "{name}" } }), null, "the default is not a change");
 });
@@ -1147,6 +1154,11 @@ test("join: identical clips are joined without re-encoding", () => {
     assert.equal(result.compatible, true);
     assert.deepEqual(result.differences, []);
     assert.equal(d.describeJoinPlan(result).strategy, "demuxer");
+
+    // Trimmed, they can't be: a copy would not cut on the frame chosen.
+    const trimmed = d.describeJoinPlan(result, { trimmed: true });
+    assert.equal(trimmed.strategy, "filter");
+    assert.doesNotMatch(trimmed.headline, /These match/);
 });
 
 test("join: an .mp4 and a .mov are the same container as far as ffmpeg cares", () => {

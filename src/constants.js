@@ -26,7 +26,9 @@ const IPC = {
     PROBE_FILE:     "probe:file",      // invoke(path)          -> metadata
     FS_SCAN:        "fs:scan",         // invoke(paths, opts)   -> { files, skipped, ... }
 
-    // One decoded frame, for choosing which frame to keep.
+    // The frame at one end of a trim, for choosing it by eye.
+    // invoke({ inputPath, which, start, end, duration, fps, around, large })
+    //   -> { frames: [{ point, time, data }], index, opens, closes } or null
     PREVIEW_FRAME:        "preview:frame",
 
     // Dialogs.

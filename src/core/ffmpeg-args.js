@@ -50,9 +50,15 @@ function buildArgs(job, opts = {}) {
     const args = ["-hide_banner", "-nostdin"];
     args.push(overwrite ? "-y" : "-n");
 
+    const videoMode = job.video?.mode ?? STREAM_MODE.ENCODE;
+    const audioMode = job.audio?.mode ?? STREAM_MODE.ENCODE;
+
     // -- Input ---------------------------------------------------------------
 
     const { start, end } = job.trim ?? {};
+    const copying = videoMode === STREAM_MODE.COPY;
+    // How much is kept, where the end was moved.
+    const span = mode !== formats.MODE.ASSEMBLE && end != null && end > (start ?? 0) ? end - (start ?? 0) : null;
 
     // A single frame with no position asked for is taken from the middle. Frame
     // zero is a fade-in or a black slate often enough that it is the wrong
@@ -73,23 +79,25 @@ function buildArgs(job, opts = {}) {
         args.push("-loop", "1", "-framerate", String(fps), "-i", job.inputPath);
         args.push("-t", formatSeconds(durationOrDefault(job, DEFAULT_STILL_DURATION)));
     } else {
+        // Paired with the seek above, so it counts from the seek point rather
+        // than from the start of the source. Before -i, where it stops the
+        // reading: after it, ffmpeg compares the limit with times already
+        // rounded to the output's frame rate, which kept a frame too many or
+        // too few whenever a cut fell between two frames. Copied streams have
+        // no filter to finish the job, and are limited on the way out.
+        if (span != null && !copying) args.push("-t", formatSeconds(span));
         args.push("-i", job.inputPath);
-    }
-
-    // Output-side duration. Paired with the input seek above, so it counts from
-    // the seek point rather than from the start of the source.
-    if (end != null && mode !== formats.MODE.ASSEMBLE) {
-        const from = start ?? 0;
-        if (end > from) args.push("-t", formatSeconds(end - from));
+        if (span != null && copying) args.push("-t", formatSeconds(span));
     }
 
     // -- Stream selection and filtering --------------------------------------
 
-    const videoMode = job.video?.mode ?? STREAM_MODE.ENCODE;
-    const audioMode = job.audio?.mode ?? STREAM_MODE.ENCODE;
-
     const wantsPalette = target.ext === "gif" && videoMode !== STREAM_MODE.DROP;
     const videoFilters = buildVideoFilters(job, mode);
+    // The exact end: every frame before it, and none from it on. core/frames.js
+    // follows the same rule, so the last frame shown is the last one written.
+    const hasPicture = target.kind !== formats.KIND.AUDIO && mode !== formats.MODE.EXTRACT;
+    if (span != null && !copying && hasPicture) videoFilters.unshift(trimFilter(span));
 
     if (wantsPalette) {
         // A generated palette is the difference between a usable GIF and a
@@ -183,18 +191,14 @@ function buildArgs(job, opts = {}) {
  * ffmpeg starts, and this module does not touch the filesystem — the runner
  * writes what this returns and passes back the path it wrote it to.
  *
- * Trim survives on the copy path through inpoint/outpoint, which snap to the
- * nearest keyframe exactly as -ss does with -c copy elsewhere here.
+ * Whole clips only. Copying can't cut on every frame, so a join with a
+ * trimmed clip is re-encoded instead (display.js, describeJoinPlan()).
  */
 function buildConcatList(clips) {
     return (clips ?? []).map((clip) => {
         // ffmpeg's own escaping for this file: single quotes around the path,
         // and a quoted apostrophe closes, escapes and reopens.
-        const lines = [`file '${String(clip.inputPath).replace(/'/g, "'\\''")}'`];
-        const { start, end } = clip.trim ?? {};
-        if (start != null && start > 0) lines.push(`inpoint ${formatSeconds(start)}`);
-        if (end != null && end > 0) lines.push(`outpoint ${formatSeconds(end)}`);
-        return lines.join("\n");
+        return `file '${String(clip.inputPath).replace(/'/g, "'\\''")}'`;
     }).join("\n") + "\n";
 }
 
@@ -228,8 +232,8 @@ function buildJoinArgs(spec, opts = {}) {
         for (const clip of clips) {
             const { start, end } = clip.trim ?? {};
             if (start != null && start > 0) args.push("-ss", formatSeconds(start));
-            // -t before -i limits what is read from *this* input, which keeps
-            // the trim out of the filter graph entirely.
+            // -t before -i limits what is read from *this* input. The graph's
+            // own trim then ends the picture on the exact frame.
             if (end != null && end > (start ?? 0)) args.push("-t", formatSeconds(end - (start ?? 0)));
             args.push("-i", clip.inputPath);
         }
@@ -283,9 +287,11 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
     const chains = [];
     const inputs = [];
 
-    clips.forEach((_clip, i) => {
+    clips.forEach((clip, i) => {
         if (wantsVideo) {
             const steps = [];
+            const { start, end } = clip.trim ?? {};
+            if (end != null && end > (start ?? 0)) steps.push(trimFilter(end - (start ?? 0)));
             if (width && height) {
                 // Fit inside the frame and pad, rather than stretching a clip
                 // that does not share the others' shape.
@@ -293,6 +299,10 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
                 steps.push(`pad=${width}:${height}:-1:-1:color=black`);
             }
             steps.push("setsar=1");
+            // Evening out the frames of a clip that wasn't even can put its
+            // second in the first one's place. A trimmed clip was cut on a
+            // frame someone chose, so that one keeps its place.
+            if (start > 0) steps.push(`setpts='max(PTS,gt(N,0)*(round(STARTPTS*TB*${fps})+0.51)/(${fps}*TB))'`);
             steps.push(`fps=${fps}`);
             steps.push("format=yuv420p");
             chains.push(`[${i}:v]${steps.join(",")}[v${i}]`);
@@ -316,6 +326,11 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
 function largest(clips, pick) {
     const values = (clips ?? []).map(pick).filter(v => Number.isFinite(v) && v > 0);
     return values.length > 0 ? Math.max(...values) : null;
+}
+
+/** Keep the frames before `span`, counted from the seek point. */
+function trimFilter(span) {
+    return `trim=end=${formatSeconds(span)}`;
 }
 
 /** The video filter chain, in application order. */

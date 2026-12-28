@@ -31,7 +31,8 @@
     };
 
     /**
-     * Seconds to a clock that keeps any fraction: 1:05, 1:05.04, 1:02:03.5.
+     * Seconds to a clock that keeps any fraction: 1:05, 1:05.40, 1:02:03.037.
+     * A fraction has at least two places, so times line up as they change.
      * formatDuration rounds to the second, which is right for a card and wrong
      * for a trim point someone placed a frame at a time.
      */
@@ -41,7 +42,7 @@
         const whole = Math.floor(ms / 1000);
         const fraction = ms % 1000;
         const clock = formatDuration(whole);
-        return fraction === 0 ? clock : `${clock}.${String(fraction).padStart(3, "0").replace(/0+$/, "")}`;
+        return fraction === 0 ? clock : `${clock}.${String(fraction).padStart(3, "0").replace(/0$/, "")}`;
     }
 
     /**
@@ -78,8 +79,12 @@
     function trimStep(meta, fine) {
         if (!fine) return 1;
         const moving = meta && meta.hasVideo && !meta.isStill && meta.video;
-        const fps = moving ? meta.video.fps : null;
-        return fps > 0 ? 1 / fps : 0.1;
+        if (!moving) return 0.1;
+        // The exact rate where it's known: 29.97 is really 30000/1001, and an
+        // hour in, the difference is enough to land on the next frame.
+        const exact = meta.video.fpsExact;
+        if (exact && exact.num > 0) return exact.den / exact.num;
+        return meta.video.fps > 0 ? 1 / meta.video.fps : 0.1;
     }
 
     /**
@@ -566,7 +571,7 @@
 
         const trim = settings.trim;
         if (trim && (trim.start != null || trim.end != null)) {
-            parts.push(`trim ${formatDuration(trim.start || 0) || "0:00"}–${formatDuration(trim.end) || "end"}`);
+            parts.push(`trim ${formatTimecode(trim.start || 0)}–${formatTimecode(trim.end) || "end"}`);
         }
 
         if (settings.output) {
@@ -822,9 +827,18 @@
      * showing this is that "instant and lossless" and "re-encodes everything"
      * are wildly different things to press the same button for.
      */
-    function describeJoinPlan(comparison, { targetExt = null, metas = [] } = {}) {
+    function describeJoinPlan(comparison, { targetExt = null, metas = [], trimmed = false } = {}) {
         if (comparison.blocked) {
             return { strategy: "blocked", headline: JOIN_BLOCKED[comparison.blocked], reasons: [] };
+        }
+        if (comparison.compatible && trimmed) {
+            // A copy can only cut where the file has a keyframe, so the clip
+            // would not start or end on the frame it was trimmed to.
+            return {
+                strategy: "filter",
+                headline: "A clip is trimmed, so these will be re-encoded to cut on the exact frame. It takes longer and the result is not identical to the sources.",
+                reasons: [],
+            };
         }
         if (comparison.compatible && (targetExt === null || joinCopiesInto(metas, targetExt))) {
             return {
