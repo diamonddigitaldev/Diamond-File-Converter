@@ -21,12 +21,12 @@
 
 ## Features
 
-- <b>Audio Conversion</b> | Convert between MP3, WAV, FLAC, OGG, AAC, M4A, OPUS, and WMA.
-- <b>Video Conversion</b> | Convert between MP4, MKV, WebM, AVI, MOV, WMV, and FLV.
-- <b>Image Conversion</b> | Convert between JPG, PNG, WebP, GIF, BMP, and TIFF.
-- <b>Drag & Drop</b> | Drop a file onto the app or use the file browser to get started.
-- <b>Bundled FFmpeg</b> | No system installs required — FFmpeg is included with the app.
-- <b>Modern UI</b> | Clean, minimal interface with dark mode support.
+- <b>Audio Conversion</b> - Convert between MP3, WAV, FLAC, OGG, AAC, M4A, OPUS and WMA.
+- <b>Video Conversion</b> - Convert between MP4, MKV, WebM, AVI, MOV, WMV and FLV.
+- <b>Image Conversion</b> - Convert between JPG, PNG, WebP, GIF, BMP and TIFF.
+- <b>Drag & Drop</b> - Drop a file onto the app, or pick one with the file browser.
+- <b>Bundled FFmpeg</b> - FFmpeg comes with the app, so there is nothing to install.
+- <b>Simple Interface</b> - A clean, minimal window with dark mode.
 
 ## Installation
 
@@ -41,15 +41,15 @@ Download **Diamond-File-Converter-Setup-`<version>`.exe** and run it. It asks wh
 
 ### Linux
 
-- **Debian, Ubuntu and derivatives:** download **Diamond-File-Converter-`<version>`.deb**, then run `sudo apt install ./Diamond-File-Converter-<version>.deb`. Diamond File Converter is then in your applications menu under Sound & Video.
-- **Fedora, openSUSE and others using RPM:** download **Diamond-File-Converter-`<version>`.rpm** and install it with your package manager, such as `sudo dnf install ./Diamond-File-Converter-<version>.rpm`.
-- **Anywhere else:** download **Diamond-File-Converter-`<version>`.AppImage**, make it executable with `chmod +x`, and run it.
+- On Debian, Ubuntu and derivatives, download **Diamond-File-Converter-`<version>`.deb** and run `sudo apt install ./Diamond-File-Converter-<version>.deb`. It then appears in your applications menu under Sound & Video.
+- On Fedora, openSUSE and other RPM systems, download **Diamond-File-Converter-`<version>`.rpm** and install it with your package manager, such as `sudo dnf install ./Diamond-File-Converter-<version>.rpm`.
+- Anywhere else, download **Diamond-File-Converter-`<version>`.AppImage**, make it executable with `chmod +x` and run it.
 
-Linux builds start with 2.0. With the `.deb` or `.rpm`, the app is in your file manager's "Open with" for the files it converts. Opening files from a terminal (`diamond-file-converter file.mp4`) works too.
+Linux builds start with 2.0. With the `.deb` or `.rpm`, the app is in your file manager's "Open with" for the files it converts, and you can open files from a terminal too (`diamond-file-converter file.mp4`).
 
 ### On every system
 
-FFmpeg and FFprobe are bundled, so there is nothing else to install and nothing to add to your PATH. The `latest.yml`, `latest-linux.yml` and `.blockmap` files on each release are for the app's updater: you don't need to download them.
+FFmpeg and FFprobe are bundled, so there is nothing else to install or add to your PATH. The `latest.yml`, `latest-linux.yml` and `.blockmap` files on each release are for the app's updater: you don't need to download them.
 
 To go back to an earlier version, uninstall the app and install that version from the releases page.
 
