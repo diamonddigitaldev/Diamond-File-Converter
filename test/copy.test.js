@@ -45,3 +45,14 @@ test("copy: brackets in a dropdown entry start with a capital", () => {
     assert.ok(entries.includes("\"Mirror the source folders (Add a folder to use this)\""));
     assert.deepEqual(entries.filter(entry => / \([a-z]/.test(entry)), []);
 });
+
+test("copy: the line over a trim's slider is in Title Case, in Advanced Options and in Join", () => {
+    const strings = stringsOf(fs.readFileSync(path.join(SRC, "renderer.js"), "utf8")).filter(s => /covering|keeping/i.test(s));
+    assert.equal(strings.length, 4);
+    assert.deepEqual(strings.filter(s => !/^`(Covering|Keeping) \$\{/.test(s)), []);
+
+    const { describeOutput } = require("../src/core/display");
+    const meta = { ok: true, duration: 60, hasVideo: true, video: { fps: 25 } };
+    assert.equal(describeOutput("frames", { start: 0, end: 4.4 }, meta), "About 110 Images");
+    assert.equal(describeOutput("frames", { start: 0, end: 0.04 }, meta), "1 Image");
+});

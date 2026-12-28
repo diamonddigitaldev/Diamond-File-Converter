@@ -530,7 +530,7 @@ a {
     text-align: center;
 }
 
-/* "covering 0:04.84 · about 121 images", broken at the dot where it can't fit. */
+/* "Covering 0:04.84 · About 121 Images", broken at the dot where it can't fit. */
 .trim-kept .dot { white-space: pre; }
 .trim-kept.stacked > span { display: block; }
 .trim-kept.stacked > .dot { display: none; }

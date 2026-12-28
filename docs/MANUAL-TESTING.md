@@ -3220,8 +3220,8 @@ a 4K video.
       move that end a second, or a frame with Shift.
 - [ ] Drag a handle on the 4K video. The last picture blurs under a spinner
       until the next is ready.
-- [ ] Set the video to **PNG**. Over the slider it says "covering 0:04.40 ·
-      about 110 images", and the row doesn't move as you drag.
+- [ ] Set the video to **PNG**. Over the slider it says "Covering 0:04.40 ·
+      About 110 Images", and the row doesn't move as you drag.
 - [ ] Choose **Single Frame** without touching the slider. It shows the
       middle, and converting writes that frame. Set it to `0`: the first frame
       is written.

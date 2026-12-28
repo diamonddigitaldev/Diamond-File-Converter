@@ -563,7 +563,6 @@ test("display: a frame count says roughly what you are about to get", () => {
     assert.equal(d.describeOutput("frames", { start: 10, end: 15 }, meta), "About 150 Images");
     assert.equal(d.describeOutput("thumbnail", null, meta), "1 Image");
     // Over the trim's slider the count is part of a sentence.
-    assert.equal(d.describeKeptImages({ start: 10, end: 15 }, meta), "about 150 images");
 
     // Nothing to say about conversions that do not make images.
     assert.equal(d.describeOutput("transcode", null, meta), null);

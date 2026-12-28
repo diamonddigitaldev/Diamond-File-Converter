@@ -1071,19 +1071,19 @@ function renderKept() {
     const span = display.formatTimecode(trimState.end - trimState.start) ?? "0:00";
     if (!framesMode() || isSingleFrame()) {
         kept.classList.remove("stacked");
-        kept.textContent = isSingleFrame() ? "" : `keeping ${span}`;
+        kept.textContent = isSingleFrame() ? "" : `Keeping ${span}`;
         return;
     }
     const meta = trimSample()?.meta;
     const line = (time, images) => [
-        frameEl("span", "", { textContent: `covering ${time}` }),
+        frameEl("span", "", { textContent: `Covering ${time}` }),
         ...(images ? [frameEl("span", "dot", { textContent: " · " }), frameEl("span", "", { textContent: images })] : []),
     ];
-    kept.replaceChildren(...line(span, display.describeKeptImages(readTrim(), meta)));
+    kept.replaceChildren(...line(span, display.describeOutput("frames", readTrim(), meta)));
     // One line or two is settled by the longest text this file can give, so it
     // never changes during a drag.
     const longest = `${display.formatTimecode(Math.floor(trimState.duration)) ?? "0:00"}.000`;
-    $("jm-trim-kept-ruler").replaceChildren(...line(longest, display.describeKeptImages(null, meta)));
+    $("jm-trim-kept-ruler").replaceChildren(...line(longest, display.describeOutput("frames", null, meta)));
     fitKept();
 }
 
@@ -1899,7 +1899,7 @@ function joinClipMetaText(clip) {
     const bits = [kit.format.formatDuration(clip.meta.duration)];
     if (clip.meta.video) bits.push(`${clip.meta.video.width}×${clip.meta.video.height}`);
     if (span != null && Math.abs(span - clip.meta.duration) > 0.05) {
-        bits.push(`keeping ${display.formatTimecode(span)}`);
+        bits.push(`Keeping ${display.formatTimecode(span)}`);
     }
     // A length that can't be known leaves no empty part before the first dot.
     return bits.filter(Boolean).join(" · ");
@@ -2055,7 +2055,7 @@ function buildJoinTrim(clip, metaLine, toggle) {
         endField.input.value = display.formatTimecode(span.end) ?? "";
         setError("start", null);
         setError("end", null);
-        kept.textContent = `keeping ${display.formatTimecode(span.end - span.start) ?? "0:00"}`;
+        kept.textContent = `Keeping ${display.formatTimecode(span.end - span.start) ?? "0:00"}`;
         for (const handle of ["start", "end"]) describeThumb(thumbs[handle], span[handle], duration);
         if (pictures) paintFrames(trim, [[first.img, "start"], [last.img, "end"]]);
         redrawFrameView();

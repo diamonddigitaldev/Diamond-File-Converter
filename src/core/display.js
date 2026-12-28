@@ -525,13 +525,6 @@
         return `About ${countOf(frames, "Image")}`;
     }
 
-    /** The same count as part of a sentence, over the trim's slider. */
-    function describeKeptImages(trim, inputMeta) {
-        const frames = estimateFrames("frames", trim, inputMeta);
-        if (frames === null) return null;
-        return frames === 1 ? "1 image" : `about ${countOf(frames, "image")}`;
-    }
-
     /** The image quality knob for a target, or null. */
     function qualityDescriptor(targetExt, descriptors) {
         const target = descriptors ? descriptors[targetExt] : null;
@@ -896,7 +889,6 @@
         effectiveMode,
         estimateFrames,
         describeOutput,
-        describeKeptImages,
         codecOptions,
         canStreamCopy,
         qualityDescriptor,
