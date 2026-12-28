@@ -98,6 +98,12 @@ test("single frame: untouched it has no position, so each file's own middle is t
     assert.equal(readTrim().start, null, "a span from 0:00 starts where the file does");
 });
 
+test("bulk edit: the trim shows the longest file, which its slider runs the length of", () => {
+    const jobs = [{ id: "a", meta: { ok: true, duration: 10 } }, { id: "b", meta: { ok: true, duration: 60 } }, { id: "c", meta: { ok: true, duration: 90 } }];
+    const { trimSample } = fromRenderer(["trimSample"], { jobs, modalScope: ["a", "b"], trimState: { duration: 60 }, modalSample: () => jobs[0] });
+    assert.equal(trimSample().id, "b");
+});
+
 test("join: trimming any clip changes the plan", () => {
     const seen = [];
     const joinClips = [{ trim: { start: null, end: null } }, { trim: { start: null, end: null } }];

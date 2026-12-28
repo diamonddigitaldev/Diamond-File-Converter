@@ -207,6 +207,7 @@ function openFrameView(trim, firstEnd, small) {
     let end = firstEnd;
     let closed = false, reading = false, waitTimer = null;
     const read = { start: null, end: null };   // the frames last read at each end
+    let typing = false;   // is the time box ahead of the trim?
     let owed = 0;   // frames still to step, once those they pass have been read
     const name = () => (single ? "Frame" : end === "start" ? "First frame" : "Last frame");
 
@@ -344,9 +345,13 @@ function openFrameView(trim, firstEnd, small) {
         range.style.left = percent(at.start);
         range.style.width = percent(at.end - at.start);
         label.textContent = single ? "Frame at" : end === "start" ? "Start" : "End";
-        input.value = display.formatTimecode(at[end]) ?? "";
-        setHint(null);
-        img.alt = `${name()} at ${input.value}`;
+        const time = display.formatTimecode(at[end]) ?? "";
+        // A picture landing mustn't take away a time being typed, or what's wrong with it.
+        if (!typing) {
+            input.value = time;
+            setHint(null);
+        }
+        img.alt = `${name()} at ${time}`;
 
         paint();
         const reply = known();
@@ -365,6 +370,9 @@ function openFrameView(trim, firstEnd, small) {
 
     function show(handle) {
         if (handle === end) return;
+        // A time still in the box was typed for the end being left.
+        takeTyped();
+        typing = false;
         owed = 0;
         end = handle;
         draw();
@@ -377,6 +385,7 @@ function openFrameView(trim, firstEnd, small) {
      * it's let go.
      */
     function step(by, held = false) {
+        typing = false;
         const to = neighbourPoint(known(), trim, end, by);
         const frame = display.trimStep(meta, true);
         if (owed === 0 && to === null) return;
@@ -387,19 +396,23 @@ function openFrameView(trim, firstEnd, small) {
 
     function move(handle, seconds, fine) {
         owed = 0;
+        typing = false;
         trim.move(handle, seconds, fine);
     }
 
     function takeTyped() {
+        if (!typing) return;
         owed = 0;
         const result = display.checkTrimEntry(end, input.value, trim.span());
-        if (result.error) setHint(result.error);
-        else trim.set(end, result.value);
+        if (result.error) return setHint(result.error);
+        typing = false;
+        trim.set(end, result.value);
     }
 
     wireTrimHandles(slider, thumbs, {
         span: trim.span, step: (fine) => display.trimStep(meta, fine), move,
     });
+    input.addEventListener("input", () => { typing = true; });
     input.addEventListener("change", takeTyped);
     input.addEventListener("keydown", (e) => {
         if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); takeTyped(); }

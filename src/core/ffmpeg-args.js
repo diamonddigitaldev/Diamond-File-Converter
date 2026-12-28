@@ -299,11 +299,7 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
                 steps.push(`pad=${width}:${height}:-1:-1:color=black`);
             }
             steps.push("setsar=1");
-            // Evening out the frames of a clip that wasn't even can put its
-            // second in the first one's place. A trimmed clip was cut on a
-            // frame someone chose, so that one keeps its place.
-            if (start > 0) steps.push(`setpts='max(PTS,gt(N,0)*(round(STARTPTS*TB*${fps})+0.51)/(${fps}*TB))'`);
-            steps.push(`fps=${fps}`);
+            steps.push(...evenOut(fps, clip.trim));
             steps.push("format=yuv420p");
             chains.push(`[${i}:v]${steps.join(",")}[v${i}]`);
             inputs.push(`[v${i}]`);
@@ -333,6 +329,46 @@ function trimFilter(span) {
     return `trim=end=${formatSeconds(span)}`;
 }
 
+/** Does this conversion put a trimmed picture on another frame rate? */
+function evensOut(job) {
+    const target = formats.getFormat(job.output?.ext);
+    return Boolean(job.video?.fps) && (job.trim?.start > 0 || job.trim?.end != null)
+        && (job.mode === formats.MODE.TRANSCODE || job.mode === formats.MODE.FRAMES)
+        && (job.video.mode ?? STREAM_MODE.ENCODE) === STREAM_MODE.ENCODE
+        && target?.kind !== formats.KIND.AUDIO;
+}
+
+/**
+ * Put frames on an even clock of `fps` a second.
+ *
+ * ffmpeg's fps filter shows, for each tick, the last frame to round to it. Of
+ * frames closer together than that, or timed unevenly, it can drop the first or
+ * the last, which on a trimmed clip are the two frames someone chose. So those
+ * two are put on ticks of their own, which nothing else may take, and the clip
+ * is held open until the last one's tick and closed right after it.
+ *
+ * `trim.kept` is the times of the two, counted from the seek point, and how
+ * long a frame usually lasts, as read from the source (frames.js,
+ * readKeptEnds()). Without them only the first can be placed.
+ */
+function evenOut(fps, trim) {
+    const { start, end, kept } = trim ?? {};
+    if (!(start > 0) && end == null) return [`fps=${fps}`];
+    if (!kept) return [`setpts='max(PTS,gt(N,0)*(round(STARTPTS*TB*${fps})+0.51)/(${fps}*TB))'`, `fps=${fps}`];
+
+    const first = Math.round(kept.first * fps);
+    // One past the last tick: as many as the frames kept last for.
+    const several = kept.last > kept.first;
+    const stop = first + Math.max(several ? 2 : 1, Math.round((kept.last - kept.first + kept.step) * fps));
+    const last = several ? Math.max(first + 1, Math.min(stop - 1, Math.round(kept.last * fps))) : first;
+    const at = (tick) => ((tick / fps).toFixed(6));
+    const between = `clip(T,${at(first + 0.51)},${at(last + 0.4)})`;
+    // A millisecond's grace, since a container may keep times no finer.
+    const placed = `if(eq(N,0),${at(first)},if(gte(T,${(kept.last - 0.001).toFixed(6)}),${at(last)},${between}))`;
+    return ["settb=AVTB", `setpts='${several ? placed : at(first)}/TB'`,
+        "tpad=stop=-1:stop_mode=clone", `fps=${fps}`, `trim=end=${at(stop)}`];
+}
+
 /** The video filter chain, in application order. */
 function buildVideoFilters(job, mode) {
     const filters = [];
@@ -341,8 +377,9 @@ function buildVideoFilters(job, mode) {
     if (scale) filters.push(scale);
 
     // fps is an input flag for assembly, so only apply it as a filter elsewhere.
-    if (job.video?.fps && mode !== formats.MODE.ASSEMBLE) {
-        filters.push(`fps=${job.video.fps}`);
+    // One frame has no rate, and changing it would only pick another frame.
+    if (job.video?.fps && mode !== formats.MODE.ASSEMBLE && mode !== formats.MODE.THUMBNAIL) {
+        filters.push(...evenOut(job.video.fps, job.trim));
     }
 
     if (Array.isArray(job.filters)) {
@@ -480,6 +517,7 @@ function buildFrameCountArgs(inputPath) {
 }
 
 module.exports = {
+    evensOut,
     buildArgs,
     buildJoinArgs,
     buildFrameCountArgs,

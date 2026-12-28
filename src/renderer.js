@@ -889,17 +889,26 @@ function wireTrimHandles(slider, thumbs, { span, step, move }) {
 }
 
 /**
+ * The file the trim shows: the longest in the dialog, which is the one the
+ * slider runs the length of. A shorter one's frames would stop part-way.
+ */
+function trimSample() {
+    const scoped = jobs.filter(j => modalScope.includes(j.id));
+    return scoped.find(j => j.meta?.ok && j.meta.duration === trimState.duration) ?? modalSample();
+}
+
+/**
  * Does the span being chosen have pictures to show? Audio has none, and nor
  * does a song whose only "video" is its cover art.
  */
 function trimHasPictures() {
-    const meta = modalSample()?.meta;
+    const meta = trimSample()?.meta;
     return !!(meta && meta.ok && meta.hasVideo && !meta.isStill);
 }
 
 // Advanced Options' trim, as the pictures and the enlarged view use it (frame-view.js).
 const modalTrim = {
-    source: () => modalSample() ?? {},
+    source: () => trimSample() ?? {},
     single: () => isSingleFrame(),
     span: () => (trimState.available ? trimState : null),
     // An untouched single frame is each file's own middle one, which the
@@ -917,13 +926,13 @@ let singleFrames = null;    // { filePath, start, reply }: the single frame and 
 /** Show the frames at either end of the span. */
 function requestFramePreviews() {
     const visible = !$("jm-frame-previews").classList.contains("d-none");
-    if (!visible || !modalSample() || !trimState.available) return;
+    if (!visible || !trimSample() || !trimState.available) return;
 
     if (!isSingleFrame()) {
         paintModalFrames(modalTrim, [[$("jm-frame-start"), "start"], [$("jm-frame-end"), "end"]]);
         return;
     }
-    const { start } = trimState, { filePath } = modalSample();
+    const { start } = trimState, { filePath } = trimSample();
     paintModalFrames(modalTrim, [[$("jm-frame-start"), "start"]], {
         around: 1,
         onRead: (_end, reply) => {
@@ -939,16 +948,16 @@ function requestFramePreviews() {
  * one, would export nothing. It goes back to the last frame there is.
  */
 async function settleOnLastPicture(start) {
-    const { filePath } = modalSample();
+    const { filePath } = trimSample();
     const reply = await readFrames(modalTrim, "end", { start: null, end: null });
     const last = reply?.frames[reply.index];
-    if (!last || !isSingleFrame() || trimState.start !== start || modalSample()?.filePath !== filePath) return;
+    if (!last || !isSingleFrame() || trimState.start !== start || trimSample()?.filePath !== filePath) return;
     setTrimPoint("start", Math.floor(last.time * 1000 + 1e-3) / 1000);
 }
 
 /** The frames either side of the single one, where they've been read. */
 function singleNeighbour(by) {
-    return singleFrames?.start === trimState.start && singleFrames.filePath === modalSample()?.filePath
+    return singleFrames?.start === trimState.start && singleFrames.filePath === trimSample()?.filePath
         ? neighbourPoint(singleFrames.reply, modalTrim, "start", by) : undefined;
 }
 
@@ -1065,7 +1074,7 @@ function renderKept() {
         kept.textContent = isSingleFrame() ? "" : `keeping ${span}`;
         return;
     }
-    const meta = modalSample()?.meta;
+    const meta = trimSample()?.meta;
     const line = (time, images) => [
         frameEl("span", "", { textContent: `covering ${time}` }),
         ...(images ? [frameEl("span", "dot", { textContent: " · " }), frameEl("span", "", { textContent: images })] : []),
@@ -1128,7 +1137,7 @@ function setupTrim() {
     // no position is asked for: the first is a fade-in or a black slate often enough.
     if (isSingleFrame()) {
         if (trimState.start === 0 && !trimState.placed) trimState.middle = true;
-        if (trimState.middle) trimState.start = Math.round(((modalSample()?.meta?.duration || duration) / 2) * 1000) / 1000;
+        if (trimState.middle) trimState.start = Math.round(((trimSample()?.meta?.duration || duration) / 2) * 1000) / 1000;
     } else if (trimState.middle) {
         trimState.middle = false;
         trimState.start = 0;
@@ -1226,7 +1235,7 @@ function setTrimPoint(which, seconds) {
 
 /** One step of the trim control for the file on show, coarse or fine. */
 function currentTrimStep(fine) {
-    return display.trimStep(modalSample()?.meta, fine);
+    return display.trimStep(trimSample()?.meta, fine);
 }
 
 function moveTrimHandle(handle, seconds, fine = false) {
@@ -1566,7 +1575,7 @@ function readSettingsFromForm() {
 /** Debounced live preview, built by the real argument builder in main. */
 function schedulePreview() {
     clearTimeout(previewTimer);
-    previewTimer = setTimeout(async () => {
+    const mine = previewTimer = setTimeout(async () => {
         const target = $("jm-target").value;
         const sample = jobs.find(j => modalScope.includes(j.id));
         if (!target || !sample) {
@@ -1582,6 +1591,8 @@ function schedulePreview() {
         const result = await api.previewJob(
             { inputPath: sample.filePath, targetExt: target, ...settings,
               output: withMirrorRoot(sample, settings.output) });
+        // Another change was made while this one was worked out.
+        if (mine !== previewTimer) return;
         $("jm-preview").textContent = `ffmpeg ${result.args.join(" ")}`;
 
         // One command can only describe one file, and a bulk edit is usually
@@ -2053,9 +2064,17 @@ function buildJoinTrim(clip, metaLine, toggle) {
     // The clip keeps only the ends that were moved, exactly as Advanced
     // Options reads its slider back, so an untouched clip runs whole.
     const commit = () => {
+        // The list was rebuilt under the enlarged frame, by a file added just
+        // before it opened. The panel there now takes the change instead.
+        const replaced = !panel.isConnected && frameView;
         const round = (v) => Math.round(v * 1000) / 1000;
         clip.trim.start = span.start > 0 ? round(span.start) : null;
         clip.trim.end = span.end >= duration ? null : round(span.end);
+        if (replaced) {
+            renderJoin();
+            redrawFrameView();
+            return;
+        }
         paint();
         metaLine.textContent = joinClipMetaText(clip);
         toggle.lastChild.textContent = isJoinClipTrimmed(clip) ? "Trimmed" : "Trim";

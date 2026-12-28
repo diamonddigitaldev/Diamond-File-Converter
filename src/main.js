@@ -8,8 +8,8 @@ const formats = require("./core/formats");
 const { createJob, createJoinJob, validateJob, validateJoin, defaultModeFor, STATUS } = require("./core/job");
 const { JobRunner, defaultConcurrency } = require("./core/runner");
 const { Batches } = require("./core/batches");
-const { buildArgs } = require("./core/ffmpeg-args");
-const { framesAt } = require("./core/frames");
+const { buildArgs, evensOut } = require("./core/ffmpeg-args");
+const { framesAt, readKeptEnds } = require("./core/frames");
 const probe = require("./core/probe");
 const paths = require("./core/paths");
 const scan = require("./core/scan");
@@ -294,6 +294,8 @@ async function runSubmittedJob(spec) {
         return { jobId: job.id, status: STATUS.ERROR, error: validation.errors[0] };
     }
 
+    await readKeptEnds(getFfmpegPath(), job);
+
     // Cancelled while its details were being read: the runner never had it.
     if (batches.isCancelled(job.id)) return { jobId: job.id, status: STATUS.CANCELLED };
 
@@ -327,6 +329,9 @@ async function runSubmittedJoin(spec) {
         kit.log.error(`Invalid join: ${validation.errors.join(" ")}`);
         return { jobId: job.id, status: STATUS.ERROR, error: validation.errors[0] };
     }
+
+    await readKeptEnds(getFfmpegPath(), job);
+    if (batches.isCancelled(job.id)) return { jobId: job.id, status: STATUS.CANCELLED };
 
     const result = await runJobToCompletion(job);
     if (result.status === STATUS.ERROR) {
@@ -408,7 +413,7 @@ kit.ipc.handle(IPC.APP_GET_FORMATS, () => ({
 
 // Live ffmpeg preview for the New Job dialog. Runs the spec through the real
 // argument builder, so what the dialog shows is what will actually be executed.
-kit.ipc.handle(IPC.JOB_PREVIEW, (_event, spec) => {
+kit.ipc.handle(IPC.JOB_PREVIEW, async (_event, spec) => {
     try {
         const job = createJob(spec);
         const validation = validateJob(job);
@@ -422,6 +427,10 @@ kit.ipc.handle(IPC.JOB_PREVIEW, (_event, spec) => {
         // file" onto an existing target previews "clip (1).mp4" — which is what
         // will actually be written.
         const { outputPath } = paths.resolveOutputPath(job);
+        if (evensOut(job)) {
+            job.inputMeta = await probe.probe(job.inputPath);
+            await readKeptEnds(getFfmpegPath(), job);
+        }
         return { ok: true, errors: [], args: buildArgs(job, { outputPath, progress: false }) };
     } catch (err) {
         return { ok: false, errors: [err.message], args: [] };

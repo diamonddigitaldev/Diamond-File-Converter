@@ -11,6 +11,8 @@
 
 const { spawn } = require("child_process");
 
+const { evensOut } = require("./ffmpeg-args");
+
 // How far to look for frames when none are where the frame rate says, each a
 // multiple of the last: a screen recording can hold one frame for a minute.
 const WIDEN = 6;
@@ -182,6 +184,41 @@ async function framesAt(ffmpegPath, request) {
 }
 
 /**
+ * Give a job the times of the frames its trims keep, where it evens frames out
+ * and could otherwise lose one (ffmpeg-args.js, evenOut()): a join's trimmed
+ * clips, or a trimmed conversion to another frame rate.
+ */
+async function readKeptEnds(ffmpegPath, job) {
+    if (job.join) {
+        if (job.join.strategy !== "filter") return;
+        // One clip at a time, however many there are to join.
+        for (const clip of job.join.clips) {
+            if (clip.hasVideo !== false) clip.trim = { ...clip.trim, kept: await keptEnds(ffmpegPath, clip) };
+        }
+    } else if (evensOut(job)) {
+        const { inputPath, trim, inputMeta } = job;
+        job.trim = { ...trim, kept: await keptEnds(ffmpegPath,
+            { inputPath, trim, duration: inputMeta?.duration, fps: inputMeta?.video?.fps }) };
+    }
+}
+
+/**
+ * The times of the first and last frames a trim keeps, counted from where it
+ * starts. Null when nothing is trimmed, nothing is kept or the source can't be
+ * read, or gives no frame rate to hold its last frame by.
+ */
+async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps }) {
+    const start = trim?.start > 0 ? trim.start : 0;
+    if (!(duration > 0) || !(fps > 0) || (!start && trim?.end == null)) return null;
+    const [first, last] = await Promise.all(["start", "end"].map(which => framesAt(ffmpegPath,
+        { inputPath, which, start, end: trim.end, duration, fps, width: 64, height: 64 })));
+    if (!(first?.index >= 0) || !(last?.index >= 0)) return null;
+    // Frames before a start of 0:00 don't exist, so neither do negative times.
+    const from = (reply) => Math.max(0, reply.frames[reply.index].time - start);
+    return { first: from(first), last: from(last), step: 1 / fps };
+}
+
+/**
  * Where the start goes to keep a frame first. Down to the millisecond the
  * command carries, never up: a start past a frame's own time drops the frame.
  */
@@ -204,4 +241,4 @@ function endPoint(frames, i, read, start, closes) {
     return floorMs(at);
 }
 
-module.exports = { framesAt, buildWindowArgs, parseWindowLog, splitJpegs, toTicks, keeper };
+module.exports = { framesAt, readKeptEnds, buildWindowArgs, parseWindowLog, splitJpegs, toTicks, keeper };
