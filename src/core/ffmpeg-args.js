@@ -134,9 +134,11 @@ function buildArgs(job, opts = {}) {
         // that one is held, and a still screen can hold a frame for minutes.
         // Where the output's rate is constant ffmpeg repeats it, which -t stops:
         // two frames late, as evening out can put the last one that far on.
-        // Where it isn't, the frame is written once with its length, which is cut.
+        // evenOut() closes the picture itself, and needs no help that could cost
+        // it a frame. Where the rate isn't constant the frame is written once
+        // with its length, which is cut.
         if (span != null && hasPicture && mode === formats.MODE.TRANSCODE) {
-            args.push("-t", formatSeconds(span + 2 / (job.inputMeta?.video?.fps || DEFAULT_ASSEMBLE_FPS)));
+            if (!job.trim.kept) args.push("-t", formatSeconds(span + 2 / outputRate(job)));
             args.push("-bsf:v", `setts=pts=PTS:dts=DTS:duration=min(DURATION\\,max(1\\,${formatSeconds(span)}/TB-PTS))`);
         }
     }
@@ -338,6 +340,16 @@ function trimFilter(span) {
     return `trim=end=${formatSeconds(span)}`;
 }
 
+/**
+ * The rate a constant-rate output is written at, or a little under. The clock's
+ * rate, not the average, which a still screen can bring under one a second; but
+ * a clock can also be far finer than any frame, and then the average is nearer.
+ */
+function outputRate(job) {
+    const { fps, tickRate } = job.inputMeta?.video ?? {};
+    return job.video?.fps || Math.min(tickRate || Infinity, Math.max(fps || 0, DEFAULT_ASSEMBLE_FPS));
+}
+
 /** Does this conversion put a trimmed picture on another frame rate? */
 function evensOut(job) {
     const target = formats.getFormat(job.output?.ext);
@@ -354,7 +366,9 @@ function evensOut(job) {
  * frames closer together than that, or timed unevenly, it can drop the first or
  * the last, which on a trimmed clip are the two frames someone chose. So those
  * two are put on ticks of their own, which nothing else may take, and the clip
- * is held open until the last one's tick and closed right after it.
+ * is held open until the last one's tick and closed right after it. Held open
+ * for a minute, not for good: with an untrimmed clip after it in a join, ffmpeg
+ * would go on padding and never reach the next.
  *
  * `trim.kept` is the times of the two and of the end, counted from the seek
  * point, as read from the source (frames.js, readKeptEnds()). Without them only
@@ -373,9 +387,12 @@ function evenOut(fps, trim) {
     const at = (tick) => ((tick / fps).toFixed(6));
     const between = `clip(T,${at(first + 0.51)},${at(last + 0.4)})`;
     // A millisecond's grace, since a container may keep times no finer.
-    const placed = `if(eq(N,0),${at(first)},if(gte(T,${(kept.last - 0.001).toFixed(6)}),${at(last)},${between}))`;
-    return ["settb=AVTB", `setpts='${several ? placed : at(first)}/TB'`,
-        "tpad=stop=-1:stop_mode=clone", `fps=${fps}`, `trim=end=${at(stop)}`];
+    const ending = `${at(last)}+max(0,T-${kept.last.toFixed(6)})`;
+    const placed = `if(eq(N,0),${at(first)},if(gte(T,${(kept.last - 0.001).toFixed(6)}),${ending},${between}))`;
+    // Padded before the times are changed: from ffmpeg 7, which Linux has, a
+    // stream has no frame rate after that, and padding without one adds nothing.
+    return ["settb=AVTB", `tpad=stop_duration=${at(stop - last + 60 * fps)}:stop_mode=clone`,
+        `setpts='(${several ? placed : ending})/TB'`, `fps=${fps}`, `trim=end=${at(stop)}`];
 }
 
 /** The video filter chain, in application order. */

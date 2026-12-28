@@ -3203,6 +3203,12 @@ a 4K video.
       last images are the two frames shown.
 - [ ] In Join, trim a clip and join. The clip starts and ends on the frames
       shown.
+- [ ] On Windows and on Linux: in Join, trim the first of two clips, leave the
+      second whole, and join. It finishes, and the second clip plays in full.
+- [ ] Start the same join with long 4K clips and press **Cancel** at once. It
+      says it was cancelled, and no file is left.
+- [ ] Trim a screen recording that ends on a still screen. The file is as long
+      as the trim.
 
 ### The trim itself
 

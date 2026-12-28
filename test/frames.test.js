@@ -24,10 +24,10 @@ let dir;
 test.before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "dfc-frames-")); });
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-/** Run ffmpeg to its end: { status, stdout, stderr }. */
-function runToEnd(args, input) {
+/** Run ffmpeg to its end, or to `ms`, as one that never ends must fail: { status, stdout, stderr }. */
+function runToEnd(args, input, ms = 30000) {
     return new Promise((resolve, reject) => {
-        const child = spawn(ffmpeg, args, { windowsHide: true });
+        const child = spawn(ffmpeg, args, { windowsHide: true, timeout: ms, killSignal: "SIGKILL" });
         const stdout = [], stderr = [];
         child.stdout.on("data", chunk => stdout.push(chunk));
         child.stderr.on("data", chunk => stderr.push(chunk));
@@ -71,6 +71,9 @@ const CLIPS = {
     "coarse.avi": { rate: "25", fps: 25, codec: ["-c:v", "mpeg4", "-q:v", "2", "-g", "30"] },
     // A still screen: frame 30 is held for three seconds.
     "held.mp4":   { rate: "25", fps: 14, codec: ["-vf", "settb=1/90000,setpts='(N*0.04+3*gt(N,30))/TB'",
+        "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-video_track_timescale", "90000"] },
+    // Stiller: a short burst, then a frame every eight seconds or so.
+    "sparse.mp4": { rate: "25", fps: 0.6, codec: ["-frames:v", "20", "-vf", "settb=1/90000,setpts='if(lt(N,15),N*0.04,0.6+(N-15)*7.8)/TB'",
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-video_track_timescale", "90000"] },
     // The sound runs on for four seconds without a picture.
     "tail.mp4":   { rate: "25", fps: 25, codec: ["-f", "lavfi", "-i", "sine=440:d=7.6", "-map", "0:v", "-map", "1:a", ...X264, "-c:a", "aac"], duration: 7.6 },
@@ -137,7 +140,7 @@ const TRIMS = [
 // Each waits on ffmpeg, so a few at a time.
 test.describe("frames", { concurrency: 4 }, () => {
 
-for (const name of Object.keys(CLIPS)) {
+for (const name of Object.keys(CLIPS).filter(n => n !== "sparse.mp4")) {   // too few frames to trim between
     test(`${name}, the frames shown are the first and last in the file`, { skip }, async () => {
         const source = await clip(name);
         for (const [i, trim] of TRIMS.entries()) {
@@ -242,6 +245,40 @@ test("evening out adds no frames to a clip that was even", { skip }, async () =>
     const source = await clip("even.mp4");
     assert.deepEqual(await exported(source, { start: 0.4, end: 1.2 }, { video: { fps: 25 } }), Array.from({ length: 20 }, (_, i) => i + 10));
     assert.equal((await exported(source, { start: 0.4, end: 1.2 }, { video: { fps: 10 } })).length, 8);
+});
+
+test("a trimmed clip in a join ends, whatever comes after it", { skip }, async () => {
+    const source = await clip("even.mp4");
+    const whole = { ...source, trim: { start: null, end: null }, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
+    const cut = { ...whole, trim: { start: 0.6, end: 2.96 } };
+    for (const [label, clips, count] of [["then whole", [cut, whole], 59 + COUNT], ["after whole", [whole, cut], COUNT + 59],
+        ["between", [whole, cut, whole], 2 * COUNT + 59], ["then a longer one", [cut, { ...whole, trim: { start: 0.2, end: null } }], 59 + COUNT - 5]]) {
+        const outputPath = path.join(dir, `ends-${exports_++}.mp4`);
+        const job = { join: { strategy: "filter", clips: clips.map(c => ({ ...c })), output: { ext: "mp4", video: { crf: 8 } } } };
+        await readKeptEnds(ffmpeg, job);
+        // Killed after ten seconds: the fault this is here for never ended.
+        const { status } = await runToEnd(buildJoinArgs(job.join, { outputPath, progress: false }), undefined, 10000);
+        assert.equal(status, 0, `${label} never finished`);
+        assert.equal((await numbersIn(outputPath)).length, count, label);
+    }
+});
+
+test("a mostly still recording ends where the trim does", { skip }, async () => {
+    const source = await clip("sparse.mp4");
+    for (const targetExt of ["mp4", "mov", "mkv"]) {
+        const job = createJob({ inputPath: source.inputPath, targetExt, trim: { start: 0.4, end: 8 } });
+        job.inputMeta = { duration: source.duration, video: { fps: source.fps, tickRate: 25 } };
+        const outputPath = path.join(dir, `sparse-${exports_++}.${targetExt}`);
+        const { status, stderr } = await runToEnd(buildArgs(job, { outputPath, progress: false }));
+        assert.equal(status, 0, stderr.slice(-400));
+        const length = await lengthOf(outputPath);
+        assert.ok(Math.abs(length - 7.6) < 0.2, `${targetExt}: ${length}s, not 7.6s`);
+    }
+});
+
+test("a trim shorter than one frame of the new rate keeps both its ends", { skip }, async () => {
+    const file = await exported(await clip("even.mp4"), { start: 0.429, end: 0.909 }, { targetExt: "mp4", video: { fps: 1 } });
+    assert.deepEqual(file, [11, 22]);
 });
 
 test("a frame held up to the cut is held as long in the file", { skip }, async () => {
