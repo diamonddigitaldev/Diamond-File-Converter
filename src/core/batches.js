@@ -15,6 +15,8 @@
 // doesn't: main reads the file's details first, and a cancel that arrived
 // meanwhile found nothing to stop, so the file converted anyway.
 
+const { CONFLICT } = require("./job");
+
 /** Turn a chosen action into the result the runner expects. */
 function applyConflictChoice(choice) {
     if (choice === "cancel") return { action: "cancel" };
@@ -56,7 +58,7 @@ class Batches {
     async run(batchId, jobId, work, kind = "conversion") {
         let batch = this.byId.get(batchId);
         if (!batch) {
-            batch = { id: batchId, jobs: new Set(), cancelled: new Set(), choice: null, choiceOverResult: false, kind, startedAt: performance.now() };
+            batch = { id: batchId, jobs: new Set(), cancelled: new Set(), choices: { file: null, result: null }, kind, startedAt: performance.now() };
             this.byId.set(batchId, batch);
         }
         batch.jobs.add(jobId);
@@ -128,14 +130,17 @@ class Batches {
         // The job writing it failed while this waited its turn: nothing to ask.
         if (there === null) return { action: "write" };
 
-        // "Overwrite, for all" is about the files that were there. Two files of
-        // one run with the same output name would lose the first one's result
-        // to it, so that's asked about each time. "Skip, for all" covers a
-        // result only if it was said of one.
+        // A card set to Overwrite or Skip only comes here over a result. If that
+        // job failed while this waited, what's left is the file that was there
+        // before, which the card's own setting answers, not the run's answer.
+        if (there === "file") {
+            if (job.output.onConflict === CONFLICT.OVERWRITE) return applyConflictChoice("overwrite");
+            if (job.output.onConflict === CONFLICT.SKIP) return applyConflictChoice("skip");
+        }
+
         const askedOverResult = there === "result";
-        const covered = !askedOverResult || batch?.choice === "unique"
-            || (batch?.choice === "skip" && batch.choiceOverResult);
-        if (batch?.choice && covered) return applyConflictChoice(batch.choice);
+        const forAll = batch?.choices[there];
+        if (forAll) return applyConflictChoice(forAll);
 
         const { choice, all } = await this.ask(candidatePath, isDirectory);
 
@@ -145,8 +150,13 @@ class Batches {
             return { action: "cancel" };
         }
         if (all && batch) {
-            batch.choice = choice;
-            batch.choiceOverResult = askedOverResult;
+            // Files that were there before and this run's own results are answered
+            // for apart, and an answer never changes one already given. Said of a
+            // file, only Save as New covers results too, as it loses neither.
+            // Overwrite never covers them: two files of one run with the same
+            // output name would lose the first one's result to it.
+            batch.choices.file ??= choice;
+            if (choice === "unique" || (choice === "skip" && askedOverResult)) batch.choices.result ??= choice;
         }
         // Cancelled while the prompt was open: the answer comes too late.
         if (this.isCancelled(job.id)) return { action: "cancel" };

@@ -343,6 +343,60 @@ test("names: Skip, for all, said of a file that was there, doesn't cover this ru
     assert.equal(h.results["clip.mkv"].status, STATUS.SKIPPED);
 });
 
+test("names: Save as New, for all, covers this run's results too", async (t) => {
+    const h = harness(t);
+    h.write("other.mp4", "there before");
+    for (const source of ["other.mov", "clip.mov", "clip.avi"]) h.convert(source, "bar");
+    await settle();
+    h.asked[0].answer("unique", true);
+    await settle();
+    assert.equal(h.asked.length, 1);
+    for (const child of h.children.values()) child.succeed();
+    await settle();
+    assert.equal(h.read("clip.mp4"), "all of clip.mov");
+    assert.equal(h.read("clip (1).mp4"), "all of clip.avi");
+});
+
+test("names: Overwrite, for all, said of a result doesn't undo Skip, for all, said of the files that were there", async (t) => {
+    const h = harness(t, { concurrency: 8 });
+    h.write("a.mp4", "there before");
+    h.write("z.mp4", "there before");
+    for (const source of ["a.mov", "clip.mov", "clip.avi", "z.mov"]) h.convert(source, "bar");
+    await settle();
+    h.asked[0].answer("skip", true);
+    await settle();
+    assert.equal(h.asked[1].name, "clip.mp4");
+    h.asked[1].answer("overwrite", true);
+    await settle();
+    for (const child of h.children.values()) child.succeed();
+    await settle();
+    assert.equal(h.results["z.mov"].status, STATUS.SKIPPED);
+    assert.equal(h.read("z.mp4"), "there before");
+    assert.equal(h.read("clip.mp4"), "all of clip.avi");
+});
+
+for (const [setting, status, kept] of [[CONFLICT.SKIP, STATUS.SKIPPED, "there before"], [CONFLICT.OVERWRITE, STATUS.DONE, "all of clip.avi"]]) {
+    test(`names: a card set to ${setting} keeps to it once only the file that was there is left`, async (t) => {
+        const h = harness(t, { concurrency: 8 });
+        h.write("clip.mp4", "there before");
+        h.write("other.mp4", "there before");
+        h.convert("other.mov", "bar");
+        h.convert("clip.mov", "bar", { onConflict: CONFLICT.OVERWRITE });
+        h.convert("clip.avi", "bar", { onConflict: setting });
+        await settle();
+        h.children.get("clip.mov").end(1);
+        await settle();
+        // The opposite of the card's own setting.
+        h.asked[0].answer(setting === CONFLICT.SKIP ? "overwrite" : "skip", true);
+        await settle();
+        h.children.get("clip.avi")?.succeed();
+        await settle();
+        assert.equal(h.asked.length, 1);
+        assert.equal(h.results["clip.avi"].status, status);
+        assert.equal(h.read("clip.mp4"), kept);
+    });
+}
+
 test("names: a prompt waiting its turn isn't shown once its name is free", async (t) => {
     const h = harness(t, { concurrency: 8 });
     for (const source of ["clip.mov", "foo.mov", "clip.avi", "foo.avi"]) h.convert(source, "bar");
