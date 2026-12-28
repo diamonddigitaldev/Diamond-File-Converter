@@ -832,7 +832,7 @@ function convertHarness(statuses) {
     const cards = {};
     const calls = { sent: [], cancelled: [], cancelledAll: 0 };
     const context = vm.createContext({
-        display: d, kit: { format, ui: { toast() {} } }, sent: new Map(), calls,
+        display: d, kit: { format, ui: { toast() {} } }, sent: new Map(), probes: new Map(), calls,
         FRAME_CONFIRM_THRESHOLD: 1000, FORMATS: { aliases: {}, conversionMap: { wav: { type: "audio" } } },
         p: path.posix, statuses,
         $: (id) => (parts[id] ??= new FakeElement()),
@@ -853,6 +853,7 @@ function convertHarness(statuses) {
                 calls.sent.push(spec);
                 return new Promise((done, fail) => sent.set(spec.id, { done, fail }));
             },
+            probeFile: (file) => new Promise((done, fail) => probes.set(file, { done, fail })),
             cancelJob: (id) => calls.cancelled.push(id),
             onJobProgress: (heard) => { main.progress = heard; },
             onJobStatus: (heard) => { main.status = heard; },
@@ -860,10 +861,10 @@ function convertHarness(statuses) {
         const orderedIds = () => jobs.map((j) => j.id);
         const samePath = (a, b) => a === b, generateId = () => "new" + made++;
         const frameCountOf = () => 0, withMirrorRoot = () => ({});
-        const probeNewJobs = () => {}, lockBulkControls = () => {}, announce = () => {};
+        const lockBulkControls = () => {}, announce = () => {};
         const updateCard = (job) => { if (jobs.includes(job)) renderCardActions(cardOf(job.id), job); renderActionBar(); };
         const render = () => { renderFrame(); for (const job of jobs) renderCardActions(cardOf(job.id), job); renderActionBar(); };
-        ${["addFiles", "removeJobs", "reopenJob", "renderFrame", "renderCardActions", "makeAction", "renderActionBar",
+        ${["addFiles", "probeNewJobs", "removeJobs", "reopenJob", "renderFrame", "renderCardActions", "makeAction", "renderActionBar",
             "startConversion", "convertJobs", "applyResult"].map(fn).join("\n")}
         ${line("const findJob = ")}
         ${["onJobProgress", "onJobStatus"].map(handler).join("\n")}
@@ -878,6 +879,7 @@ function convertHarness(statuses) {
         buttons: (id) => cards[id].actions.children.map((b) => b.textContent),
         button: (id, label) => cards[id].actions.children.find((b) => b.textContent === label),
         press: (id, label) => cards[id].actions.children.find((b) => b.textContent === label).click(),
+        probed: async (file, meta) => { context.probes.get(file).done(meta); await settle(); },
         finish: async (...ids) => { for (const id of ids) context.sent.get(id).done({ status: "done" }); await settle(); },
         end: async (id, status) => { context.sent.get(id).done({ status }); await settle(); },
         throws: async (id) => { context.sent.get(id).fail(new Error("gone")); await settle(); },
@@ -985,6 +987,19 @@ test("convert: a file removed while it converts and added again gets its card ba
     // Once it's over, the file is added as new.
     h.do(`removeJobs(["0"]); addFiles(["0.wav"]);`);
     assert.equal(h.do("jobs.at(-1).id"), "new2");
+});
+
+test("convert: a card that comes back has what was read while it was gone, and the folder it came from", async () => {
+    const h = convertHarness(["pending"]);
+    h.do("jobs[0].meta = null; probeNewJobs();");
+    h.press("0", "Convert");
+    h.do(`removeJobs(["0"]);`);
+    await h.probed("0.wav", { ok: true, durationSec: 4 });
+    h.do(`addFiles(["0.wav"], "/music");`);
+    assert.equal(h.do("jobs[0].meta.durationSec"), 4, "it read \"Reading…\" for good");
+    assert.equal(h.do("jobs[0].mirrorRoot"), "/music");
+    h.do(`removeJobs(["0"]); addFiles(["0.wav"]);`);
+    assert.equal(h.do("jobs[0].mirrorRoot"), "/music", "added on its own, it keeps the folder it had");
 });
 
 test("convert: a file that couldn't be sent has failed, and isn't left converting", async () => {

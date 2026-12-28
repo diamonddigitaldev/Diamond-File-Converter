@@ -90,7 +90,13 @@ function addFiles(filePaths, mirrorRoot = null) {
         // Removed while it converted, and still converting: its card comes back
         // as it was. A new one could be converted onto the same output meanwhile.
         const underWay = lastRun.find(j => inFlight.has(j.id) && samePath(j.filePath, filePath));
-        if (underWay) { jobs.push(underWay); added++; continue; }
+        if (underWay) {
+            // From a folder this time: mirrored from it when it next converts.
+            if (mirrorRoot) underWay.mirrorRoot = mirrorRoot;
+            jobs.push(underWay);
+            added++;
+            continue;
+        }
 
         jobs.push({
             id: generateId(),
@@ -253,14 +259,11 @@ async function probeNewJobs() {
     const pending = jobs.filter(j => j.meta === null);
     for (const job of pending) {
         job.meta = { pending: true };
-        api.probeFile(job.filePath).then((meta) => {
-            const current = jobs.find(j => j.id === job.id);
-            if (!current) return;
-            current.meta = meta;
-            updateCard(current);
-        }).catch(() => {
-            const current = jobs.find(j => j.id === job.id);
-            if (current) { current.meta = { ok: false }; updateCard(current); }
+        // Kept even if the card has been removed: it can come back while its
+        // file converts (addFiles), and would read "Reading…" for good.
+        api.probeFile(job.filePath).catch(() => ({ ok: false })).then((meta) => {
+            job.meta = meta;
+            updateCard(job);
         });
     }
 }
