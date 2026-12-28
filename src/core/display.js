@@ -829,7 +829,7 @@
         if (comparison.compatible && (targetExt === null || joinCopiesInto(metas, targetExt))) {
             return {
                 strategy: "demuxer",
-                headline: "These match, so they will be joined without re-encoding — quick, and no quality is lost.",
+                headline: "These match, so they'll be joined without re-encoding. No quality is lost.",
                 reasons: [],
             };
         }

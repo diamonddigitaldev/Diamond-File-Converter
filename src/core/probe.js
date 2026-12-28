@@ -115,7 +115,7 @@ function normalise(raw, inputPath) {
         return {
             ok: false,
             inputPath,
-            error: "FFmpeg cannot read this file. Animated WebP is the usual cause — the bundled build does not support it.",
+            error: "FFmpeg can't read this file. It may be an animated WebP, which isn't supported.",
         };
     }
 

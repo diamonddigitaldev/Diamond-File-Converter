@@ -793,7 +793,7 @@ test("probe: a picture stream it cannot measure is reported as unreadable", () =
     }, "anim.webp");
 
     assert.equal(result.ok, false);
-    assert.match(result.error, /cannot read this file/i);
+    assert.match(result.error, /can't read this file/i);
     assert.match(result.error, /animated webp/i);
 });
 

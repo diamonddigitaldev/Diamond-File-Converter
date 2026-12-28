@@ -219,7 +219,7 @@ function reportIngest({ added, skipped, duplicates, truncated, found }) {
     if (added > 0) clauses.push(`Added ${kit.format.countOf(added, "file")}`);
     if (skipped.length > 0) clauses.push(`skipped ${skipped.length}`);
     if (duplicates > 0) clauses.push(`${duplicates} already in the list`);
-    if (truncated) clauses.push(`stopped at ${kit.format.countOf(found, "file")} — the folder is very large`);
+    if (truncated) clauses.push(`stopped at ${kit.format.countOf(found, "file")} because the folder is very large`);
 
     if (clauses.length === 0) return;
 
@@ -1660,7 +1660,7 @@ function announce(results) {
     if (failed.length > 0) {
         // One toast, not one blocking dialog per failure. The per-card status
         // carries each individual reason.
-        const detail = failed.length === 1 ? ` — ${failed[0].error ?? "unknown error"}` : "";
+        const detail = failed.length === 1 ? `: ${failed[0].error ?? "Unknown error"}` : "";
         kit.ui.toast(`${kit.format.countOf(failed.length, "file")} failed to convert${detail}`, { type: "danger", timeout: 0 });
     }
     // Skipped files were left out by choice ("File Already Exists"), so they're said as skipped, not cancelled.
@@ -2082,7 +2082,7 @@ function renderJoinPlan() {
     }
     if (joinClips.length < 2) {
         box.className = "join-plan";
-        box.textContent = "Add another file — a join needs at least two.";
+        box.textContent = "Add another file. A join needs at least two.";
         return;
     }
 
