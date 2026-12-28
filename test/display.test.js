@@ -785,6 +785,8 @@ test("convert: the bar's words describe the run while it runs, and every card on
 function convertHarness(statuses) {
     const renderer = fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8").replace(/\r\n/g, "\n");
     const fn = (name) => renderer.match(new RegExp(`\\n((?:async )?function ${name}\\([^]*?\\n\\})`))[1];
+    const line = (start) => renderer.split("\n").find((text) => text.startsWith(start));
+    const handler = (name) => renderer.match(new RegExp(`\\n(api\\.${name}\\([^]*?\\n\\}\\);)`))[1];
     const format = require("@diamonddigitaldev/electron-kit/format");
     const context = vm.createContext({
         display: d, kit: { format, ui: { toast() {} } }, sent: new Map(),
@@ -794,14 +796,22 @@ function convertHarness(statuses) {
     vm.runInContext(`
         let jobs = statuses.map((status, i) => ({ id: String(i), filePath: i + ".wav", targetExt: "mp3", status, progress: 0 }));
         let selection = new Set(), converting = false, inFlight = new Set(), lastRun = [], bar = null, made = 0;
+        let joinRunning = null, joinProgress = null;
         const actionBar = { update: (state) => { bar = state; } };
-        const api = { runJob: ({ id }) => new Promise((done) => sent.set(id, () => done({ status: "done" }))) };
+        const main = {};
+        const api = {
+            runJob: ({ id }) => new Promise((done) => sent.set(id, () => done({ status: "done" }))),
+            onJobProgress: (heard) => { main.progress = heard; },
+            onJobStatus: (heard) => { main.status = heard; },
+        };
         const orderedIds = () => jobs.map((j) => j.id);
         const samePath = (a, b) => a === b, generateId = () => "new" + made++;
         const frameCountOf = () => 0, withMirrorRoot = () => ({});
         const probeNewJobs = () => {}, lockBulkControls = () => {}, announce = () => {};
         const updateCard = () => renderActionBar(), render = () => renderActionBar();
         ${["addFiles", "removeJobs", "renderActionBar", "startConversion", "applyResult"].map(fn).join("\n")}
+        ${line("const findJob = ")}
+        ${["onJobProgress", "onJobStatus"].map(handler).join("\n")}
     `, context);
     return {
         do: (code) => vm.runInContext(code, context),
@@ -820,6 +830,15 @@ test("convert: cards removed while they convert are still counted, and the bar i
     assert.equal(h.bar().running, false);
     assert.equal(h.bar().summary, "1 file queued");
     assert.equal(h.bar().percent, 0, "the card left hasn't converted");
+});
+
+test("convert: what main says about a removed card still reaches the bar", () => {
+    const h = convertHarness(["pending", "pending"]);
+    h.do(`startConversion(); removeJobs(["0"]);`);
+    h.do(`main.status({ jobId: "0", status: "running" });`);
+    assert.equal(h.bar().detail, "1 running");
+    h.do(`main.progress({ jobId: "0", percent: 50 });`);
+    assert.equal(h.bar().percent, 25, "half of one of the run's two files");
 });
 
 test("convert: a run of the selection ends full, until files are added, during it or after", async () => {
