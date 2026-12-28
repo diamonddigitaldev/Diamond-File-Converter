@@ -8,6 +8,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 // ---------------------------------------------------------------------------
@@ -113,6 +114,67 @@ test("settings: main.js hands the kit the migration, which runs once per version
         "settings must be read through the kit, with the defaults merged underneath");
 });
 
+// The settings file an earlier version saved, opened by the installed
+// electron-store through the kit's own store, with main.js's options. The kit
+// doesn't export its store, so it's loaded by its path.
+function openSaved(t, file) {
+    const { SETTINGS_DEFAULTS, SETTINGS_SCHEMA_VERSION, LEGACY_STORE_KEYS, pruneLegacySettings } = require("../src/constants");
+    const kitRoot = path.dirname(require.resolve("@diamonddigitaldev/electron-kit/package.json"));
+    const { createSettings } = require(path.join(kitRoot, "main", "store.js"));
+    const Store = require("electron-store").default;
+
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dfc-settings-"));
+    t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+    const saved = path.join(cwd, "config.json");
+    fs.writeFileSync(saved, JSON.stringify(file, null, "\t"));
+    const settings = createSettings({
+        defaults: SETTINGS_DEFAULTS,
+        version: SETTINGS_SCHEMA_VERSION,
+        migrate: (s) => pruneLegacySettings(s).settings,
+        obsoleteKeys: LEGACY_STORE_KEYS,
+        // Outside Electron, electron-store has to be told where the file is.
+        open: () => new Store({ cwd }),
+    });
+    return { settings, onDisk: () => JSON.parse(fs.readFileSync(saved, "utf8")) };
+}
+
+test("settings: a file electron-store 11 saved opens in the installed version, with nothing lost", (t) => {
+    // As the 2.0.0 betas on electron-store 11 wrote it.
+    const file = {
+        windowBounds: { x: 120, y: 90, width: 1000, height: 700 },
+        settings: {
+            concurrency: 3,
+            lastTargetByKind: { audio: "flac", video: "mkv" },
+            navCollapsed: true,
+            scan: { recursive: false, followSymlinks: true, kinds: ["audio", "video"] },
+            lastOpenFolder: "D:\\Clips",
+            autoDownloadUpdates: false,
+            updateChannel: "beta",
+        },
+        settingsSchema: 2,
+    };
+    const { settings, onDisk } = openSaved(t, file);
+    const loaded = settings.get();
+    for (const [key, value] of Object.entries(file.settings)) assert.deepEqual(loaded[key], value, key);
+    assert.deepEqual(settings.bounds.get(), file.windowBounds);
+    assert.deepEqual(onDisk(), file, "opening it changes nothing");
+
+    settings.set({ navCollapsed: false });
+    assert.equal(onDisk().settings.navCollapsed, false, "and a change is saved to the same file");
+    assert.deepEqual(onDisk().settings.lastTargetByKind, file.settings.lastTargetByKind);
+});
+
+test("settings: a file version 1 saved still migrates in the installed electron-store", (t) => {
+    const { settings, onDisk } = openSaved(t, {
+        settings: { onConflict: "unique", navCollapsed: true, concurrency: 2 },
+        presets: [{ name: "Old" }],
+    });
+    const loaded = settings.get();
+    assert.equal(loaded.onConflict, "ask", "a choice 2.0 can't show goes back to its default");
+    assert.equal(loaded.concurrency, 2);
+    assert.deepEqual(onDisk(), { settings: { navCollapsed: true, concurrency: 2 }, settingsSchema: 2 });
+});
+
 // Credits used to be a window of its own, with a guard against a second one,
 // Escape handled in main, and a top-level Credits menu item. It's the last tab
 // of the kit's Settings view now, from kit.start()'s credits.
@@ -148,8 +210,8 @@ test("theme: the page follows the OS theme through the kit, not code of its own"
 });
 
 test("menu: DevTools is never disabled", () => {
-    // The kit's menu has Toggle Developer Tools (F12) on a pre-release such as
-    // 2.0.0-beta.2; devTools was never meant to be off in webPreferences.
+    // Whether Developer Tools open is the kit's call: F12 when the app runs
+    // from source, never in a packaged build. The app sets nothing of its own.
     const main = fs.readFileSync(path.join(__dirname, "..", "src", "main.js"), "utf8");
     assert.ok(!/devTools:\s*false/.test(main),
         "devTools is not meant to be disabled; the loss was an accident of the custom menu");

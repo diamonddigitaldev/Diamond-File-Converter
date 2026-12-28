@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 
 const fs = require("fs");
 const path = require("path");
+const vm = require("vm");
 
 const d = require("../src/core/display");
 const { STATUS } = require("../src/core/job");
@@ -188,10 +189,10 @@ test("display: summary counts every outcome", () => {
         { status: STATUS.ERROR },
         { status: STATUS.CANCELLED }, { status: STATUS.SKIPPED },
     ];
-    assert.equal(d.summarise(jobs), "2 files converted, 1 failed, 1 skipped, 1 cancelled");
+    assert.equal(d.summarise(jobs), "2 Files Converted · 1 Failed · 1 Skipped · 1 Cancelled");
     // Skipping every file (Apply to All Remaining with Skip) isn't cancelling.
-    assert.equal(d.summarise(Array(5).fill({ status: STATUS.SKIPPED })), "5 files skipped");
-    assert.equal(d.summarise([{ status: STATUS.DONE }]), "1 file converted");
+    assert.equal(d.summarise(Array(5).fill({ status: STATUS.SKIPPED })), "5 Files Skipped");
+    assert.equal(d.summarise([{ status: STATUS.DONE }]), "1 File Converted");
     assert.equal(d.summarise([]), "Nothing converted");
 });
 
@@ -379,8 +380,8 @@ test("a single extracted frame is '1 frame', not '1 frames'", () => {
 });
 
 test("summary agrees at one", () => {
-    assert.equal(d.summarise([{ status: STATUS.DONE }]), "1 file converted");
-    assert.equal(d.summarise([{ status: STATUS.DONE }, { status: STATUS.DONE }]), "2 files converted");
+    assert.equal(d.summarise([{ status: STATUS.DONE }]), "1 File Converted");
+    assert.equal(d.summarise([{ status: STATUS.DONE }, { status: STATUS.DONE }]), "2 Files Converted");
 });
 
 /** Drop comments so an example in a doc block is not read as real code. */
@@ -647,11 +648,16 @@ test("keys: the grid's keys go through the kit's guard, for Convert only, and no
 test("convert: an already-converted card is not resubmitted", () => {
     // Fixing one failed file and pressing Convert used to resubmit the whole
     // finished batch, colliding with every output the previous run wrote.
-    const renderer = stripSource(fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8"));
-    const filter = renderer.match(/const runnable = jobs\.filter\([^)]*\)/);
-    assert.ok(filter, "expected startConversion to filter the job list");
-    assert.match(filter[0], /status !== "done"/,
-        "Convert must skip cards that already converted; Convert Again is what re-runs one");
+    // startConversion runs display.runScope (held by "the renderer runs,
+    // enables and labels Convert from the same scope", below).
+    const jobs = [
+        { id: "fixed", targetExt: "mp4", status: STATUS.PENDING },
+        { id: "done", targetExt: "mp4", status: STATUS.DONE },
+    ];
+    for (const selection of [new Set(), new Set(["fixed", "done"])]) {
+        assert.deepEqual(d.runScope(jobs, selection).map(j => j.id), ["fixed"],
+            "Convert must skip cards that already converted; Convert Again is what re-runs one");
+    }
 });
 
 // ---------------------------------------------------------------------------
@@ -714,6 +720,153 @@ test("card: the renderer takes the lock, the buttons and the reset from display.
     assert.match(renderer, /convertAgain: \(\) => \{\s*display\.reopen\(job\);/);
     assert.equal(renderer.match(/job\.status = "pending"/g)?.length ?? 0, 1,
         "only startConversion sets a card pending itself; every reset is display.reopen()");
+});
+
+// ---------------------------------------------------------------------------
+// Convert with cards selected (Will, 2026-12-04): the bar's run button says
+// how many it will run and runs only those, as Dropgate's "Upload 2 Selected".
+// Convert used to run every card whatever was selected.
+// ---------------------------------------------------------------------------
+
+const RUN_JOBS = [
+    { id: "a", targetExt: "mp4", status: STATUS.PENDING },
+    { id: "b", targetExt: "mp3", status: STATUS.PENDING },
+    { id: "c", targetExt: "png", status: STATUS.ERROR },
+    { id: "d", targetExt: "mp4", status: STATUS.DONE },
+    { id: "e", targetExt: null, status: STATUS.PENDING },
+];
+const ids = (jobs) => jobs.map(j => j.id);
+
+test("convert: with nothing selected, Convert runs every card with a format that hasn't converted", () => {
+    assert.deepEqual(ids(d.runScope(RUN_JOBS, new Set())), ["a", "b", "c"]);
+    assert.equal(d.runLabel(RUN_JOBS, new Set()), "Convert");
+});
+
+test("convert: with one card selected, Convert runs it alone and says so", () => {
+    assert.deepEqual(ids(d.runScope(RUN_JOBS, new Set(["b"]))), ["b"]);
+    assert.equal(d.runLabel(RUN_JOBS, new Set(["b"])), "Convert 1 Selected");
+});
+
+test("convert: with several selected, Convert runs those and counts them", () => {
+    assert.deepEqual(ids(d.runScope(RUN_JOBS, new Set(["a", "b", "c"]))), ["a", "b", "c"]);
+    assert.equal(d.runLabel(RUN_JOBS, new Set(["a", "b", "c"])), "Convert 3 Selected");
+    assert.deepEqual(ids(d.runScope(RUN_JOBS, new Set(["c", "a"]))), ["a", "c"], "in the cards' order");
+});
+
+test("convert: the count is what it will run, never a converted card or one without a format", () => {
+    const selection = new Set(["a", "d", "e"]);
+    assert.deepEqual(ids(d.runScope(RUN_JOBS, selection)), ["a"]);
+    assert.equal(d.runLabel(RUN_JOBS, selection), "Convert 1 Selected");
+    const nothing = new Set(["d", "e"]);
+    assert.deepEqual(d.runScope(RUN_JOBS, nothing), []);
+    assert.equal(d.runLabel(RUN_JOBS, nothing), "Convert Selected", "no number when none of them can run");
+});
+
+test("convert: the bar's words describe the run while it runs, and every card once it's over", () => {
+    const [done, first, second, left] = [STATUS.DONE, STATUS.PENDING, STATUS.PENDING, STATUS.PENDING]
+        .map((status, i) => ({ id: String(i), targetExt: "mp4", status }));
+    const jobs = [done, first, second, left];
+    const run = [first, second];
+    assert.equal(d.barSummary([first, left], [], false), "2 files queued");
+    assert.equal(d.barSummary(jobs, run, true), "Converting 2 files…", "a card an earlier run converted isn't this run's");
+    first.status = STATUS.RUNNING;
+    assert.equal(d.barSummary(jobs, run, true), "Converting 2 files…");
+    first.status = STATUS.DONE;
+    second.status = STATUS.ERROR;
+    assert.equal(d.barSummary(jobs, run, true), "1 File Converted · 1 Failed");
+    assert.equal(d.barSummary(jobs, run, false), "2 Files Converted · 1 Failed");
+});
+
+/**
+ * Convert's own functions from renderer.js, run here on a list of jobs with
+ * the page left out: `bar` is what the action bar was last given, and each
+ * api.runJob() waits in `sent` until it's finished by hand.
+ */
+function convertHarness(statuses) {
+    const renderer = fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8").replace(/\r\n/g, "\n");
+    const fn = (name) => renderer.match(new RegExp(`\\n((?:async )?function ${name}\\([^]*?\\n\\})`))[1];
+    const line = (start) => renderer.split("\n").find((text) => text.startsWith(start));
+    const handler = (name) => renderer.match(new RegExp(`\\n(api\\.${name}\\([^]*?\\n\\}\\);)`))[1];
+    const format = require("@diamonddigitaldev/electron-kit/format");
+    const context = vm.createContext({
+        display: d, kit: { format, ui: { toast() {} } }, sent: new Map(),
+        FRAME_CONFIRM_THRESHOLD: 1000, FORMATS: { aliases: {}, conversionMap: { wav: { type: "audio" } } },
+        p: path.posix, statuses,
+    });
+    vm.runInContext(`
+        let jobs = statuses.map((status, i) => ({ id: String(i), filePath: i + ".wav", targetExt: "mp3", status, progress: 0 }));
+        let selection = new Set(), converting = false, inFlight = new Set(), lastRun = [], bar = null, made = 0;
+        let joinRunning = null, joinProgress = null;
+        const actionBar = { update: (state) => { bar = state; } };
+        const main = {};
+        const api = {
+            runJob: ({ id }) => new Promise((done) => sent.set(id, () => done({ status: "done" }))),
+            onJobProgress: (heard) => { main.progress = heard; },
+            onJobStatus: (heard) => { main.status = heard; },
+        };
+        const orderedIds = () => jobs.map((j) => j.id);
+        const samePath = (a, b) => a === b, generateId = () => "new" + made++;
+        const frameCountOf = () => 0, withMirrorRoot = () => ({});
+        const probeNewJobs = () => {}, lockBulkControls = () => {}, announce = () => {};
+        const updateCard = () => renderActionBar(), render = () => renderActionBar();
+        ${["addFiles", "removeJobs", "renderActionBar", "startConversion", "applyResult"].map(fn).join("\n")}
+        ${line("const findJob = ")}
+        ${["onJobProgress", "onJobStatus"].map(handler).join("\n")}
+    `, context);
+    return {
+        do: (code) => vm.runInContext(code, context),
+        bar: () => vm.runInContext("bar", context),
+        finish: async (...ids) => { for (const id of ids) context.sent.get(id)(); await new Promise(setImmediate); },
+    };
+}
+
+test("convert: cards removed while they convert are still counted, and the bar isn't left full of them", async () => {
+    // Looked up in the cards still listed, a run of removed ones read "Converting 0 files…".
+    const h = convertHarness(["pending", "pending", "pending"]);
+    h.do(`selection = new Set(["0", "1"]); startConversion(); lastRun[0].status = "running"; removeJobs(["0", "1"]);`);
+    assert.equal(h.bar().summary, "Converting 2 files…");
+    assert.equal(h.bar().detail, "1 running");
+    await h.finish("0", "1");
+    assert.equal(h.bar().running, false);
+    assert.equal(h.bar().summary, "1 file queued");
+    assert.equal(h.bar().percent, 0, "the card left hasn't converted");
+});
+
+test("convert: what main says about a removed card still reaches the bar", () => {
+    const h = convertHarness(["pending", "pending"]);
+    h.do(`startConversion(); removeJobs(["0"]);`);
+    h.do(`main.status({ jobId: "0", status: "running" });`);
+    assert.equal(h.bar().detail, "1 running");
+    h.do(`main.progress({ jobId: "0", percent: 50 });`);
+    assert.equal(h.bar().percent, 25, "half of one of the run's two files");
+});
+
+test("convert: a run of the selection ends full, until files are added, during it or after", async () => {
+    const after = convertHarness(["pending", "pending", "pending"]);
+    after.do(`selection = new Set(["0"]); startConversion();`);
+    await after.finish("0");
+    assert.equal(after.bar().percent, 100);
+    after.do(`addFiles(["new.wav"])`);
+    assert.equal(after.bar().percent, 25);
+
+    const during = convertHarness(["pending", "pending"]);
+    during.do(`startConversion(); addFiles(["a.wav", "b.wav"]);`);
+    assert.equal(during.bar().summary, "Converting 2 files…");
+    await during.finish("0", "1");
+    assert.equal(during.bar().percent, 50);
+});
+
+test("convert: the renderer runs, enables and labels Convert from the same scope", () => {
+    const renderer = stripSource(fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8"));
+    const start = renderer.slice(renderer.indexOf("async function startConversion()"));
+    assert.match(start, /^async function startConversion\(\) \{\s*const runnable = display\.runScope\(jobs, selection\);/,
+        "Convert runs the selection's cards, or every card with none selected");
+    assert.match(renderer, /canRun: display\.runScope\(jobs, selection\)\.length > 0,/);
+    assert.match(renderer, /runLabel: display\.runLabel\(jobs, selection\),/);
+    assert.match(renderer, /const summary = display\.barSummary\(jobs, lastRun, converting\);/);
+    assert.match(renderer, /percent: display\.overallProgress\(lastRun\.length > 0 \? lastRun : jobs\),/);
+    const selectionRender = renderer.slice(renderer.indexOf("function renderSelection()"), renderer.indexOf("function lockBulkControls()"));
+    assert.match(selectionRender, /renderActionBar\(\);/, "the label follows every change of selection");
 });
 
 test("dialog: a codec pick is recorded before the controls are rebuilt", () => {

@@ -246,7 +246,30 @@
         }
     }
 
-    /** "3 files converted, 1 failed, 2 skipped" — the post-run summary, in the kit's words. Skipped is told from cancelled. */
+    /**
+     * The cards Convert runs: those selected, or every card when none is,
+     * that have a format and haven't converted. Convert used to run every
+     * card whatever was selected, while the bulk bar beside it already said
+     * "Convert selected to"; a selection now means the same to both.
+     */
+    function runScope(jobs, selection) {
+        const scope = selection.size > 0 ? jobs.filter(j => selection.has(j.id)) : jobs;
+        return scope.filter(j => j.targetExt && j.status !== STATUS.DONE);
+    }
+
+    /**
+     * The bar's run button: "Convert" with nothing selected, "Convert 3
+     * Selected" with a selection, counting only the cards it will run (Will,
+     * 2026-12-04), so it never promises more than it does. A selection with
+     * none to run reads "Convert Selected", and the button is off.
+     */
+    function runLabel(jobs, selection) {
+        if (selection.size === 0) return "Convert";
+        const count = runScope(jobs, selection).length;
+        return count > 0 ? `Convert ${count} Selected` : "Convert Selected";
+    }
+
+    /** "3 Files Converted · 1 Failed · 2 Skipped", the post-run summary, in the kit's words. Skipped is told from cancelled. */
     function summarise(jobs) {
         const tally = (status) => jobs.filter(j => j.status === status).length;
         return format.summarise({
@@ -255,6 +278,21 @@
             skipped: tally(STATUS.SKIPPED),
             cancelled: tally(STATUS.CANCELLED),
         }, { one: "file", done: "converted" });
+    }
+
+    /**
+     * The action bar's first line. While converting it describes the run (the
+     * cards Convert sent): cards an earlier run finished aren't part of it, and
+     * counting them opened a second run with the first one's outcome. At rest
+     * it describes every card.
+     */
+    function barSummary(jobs, run, converting) {
+        const shown = converting ? run : jobs;
+        const settled = shown.some(j => j.status !== STATUS.PENDING && j.status !== STATUS.RUNNING);
+        if (settled) return summarise(shown);
+        return converting
+            ? `Converting ${format.countOf(run.length, "file")}…`
+            : `${format.countOf(jobs.length, "file")} queued`;
     }
 
     /** Aggregate percent across a set of jobs, for the overall progress bar. */
@@ -830,7 +868,10 @@
         isLocked,
         reopen,
         cardActions,
+        runScope,
+        runLabel,
         summarise,
+        barSummary,
         overallProgress,
         iconForKind,
         resolveSelection,
