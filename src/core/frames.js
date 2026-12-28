@@ -11,7 +11,7 @@
 
 const { spawn } = require("child_process");
 
-const { evensOut } = require("./ffmpeg-args");
+const { trimsPicture } = require("./ffmpeg-args");
 
 // How far to look for frames when none are where the frame rate says, each a
 // multiple of the last: a screen recording can hold one frame for a minute.
@@ -131,6 +131,7 @@ const floorMs = (seconds) => Math.max(0, Math.floor(seconds * 1000 + 1e-3) / 100
  * @returns {Promise<null | {
  *   frames: { point: number|null, time: number, length: number, jpeg: Buffer }[],
  *   index: number,    // the frame kept; -1 when the trim keeps none
+ *   none: boolean,    // ... known for certain, not for want of looking further
  *   opens: boolean,   // frames[0] is the source's first
  *   closes: boolean,  // the last of frames is the source's last
  * }>}  A frame's `point` is where this end of the trim goes to make it the one
@@ -162,7 +163,7 @@ async function framesAt(ffmpegPath, request) {
         const opens = from === 0;
         const closes = !alone && to === null;
         // None is an answer only once everything that could hold one has been seen.
-        const settled = index !== -1 || (which === "start" ? alone || closes : opens || from <= (start ?? 0));
+        const settled = index !== -1 || (which === "start" ? alone || closes || (end != null && to >= end) : opens || from <= (start ?? 0));
         const behind = index === -1 ? 0 : index;
         const beyond = index === -1 ? 0 : frames.length - 1 - index;
         // The end needs the frame after each one shown, to say where it stops.
@@ -178,7 +179,7 @@ async function framesAt(ffmpegPath, request) {
                 point: which === "start" ? startPoint(frames, lo + i, read) : endPoint(frames, lo + i, read, start, closes),
                 jpeg: f.jpeg,
             }));
-            return { frames: shown, index: index === -1 ? -1 : index - lo, opens: opens && lo === 0, closes: closes && hi === frames.length };
+            return { frames: shown, index: index === -1 ? -1 : index - lo, none: index === -1 && settled, opens: opens && lo === 0, closes: closes && hi === frames.length };
         }
         if (!settled) { if (which === "start") ahead *= WIDEN; else back *= WIDEN; }
         if (!enoughBack) back *= WIDEN;
@@ -188,38 +189,49 @@ async function framesAt(ffmpegPath, request) {
 }
 
 /**
- * Give a job the times of the frames its trims keep, where it evens frames out
- * and could otherwise lose one (ffmpeg-args.js, evenOut()): a join's trimmed
- * clips, or a trimmed conversion to another frame rate. `stopped` is asked
- * between clips whether to carry on.
+ * Give a job the times of the frames its trims keep, which ffmpeg-args.js needs
+ * to end the picture on the last one and hold it for as long as the source did:
+ * a join's trimmed clips, or a conversion that trims a picture. `stopped` is
+ * asked between clips whether to carry on.
+ *
+ * @returns {Promise<string|null>} The first file whose trim keeps no frame at
+ *      all: it falls inside one held picture, or after the last. Null when
+ *      every trim has one, or that can't be told.
  */
 async function readKeptEnds(ffmpegPath, job, stopped = () => false) {
     if (job.join) {
-        if (job.join.strategy !== "filter") return;
+        if (job.join.strategy !== "filter") return null;
         // One clip at a time, however many there are to join.
         for (const clip of job.join.clips) {
-            if (stopped()) return;
-            if (clip.hasVideo !== false) clip.trim = { ...clip.trim, kept: await keptEnds(ffmpegPath, clip) };
+            if (stopped()) return null;
+            if (clip.hasVideo === false) continue;
+            const { none, kept } = await keptEnds(ffmpegPath, clip);
+            if (none) return clip.inputPath;
+            clip.trim = { ...clip.trim, kept };
         }
-    } else if (evensOut(job)) {
+    } else if (trimsPicture(job)) {
         const { inputPath, trim, inputMeta } = job;
-        job.trim = { ...trim, kept: await keptEnds(ffmpegPath,
-            { inputPath, trim, duration: inputMeta?.duration, fps: inputMeta?.video?.fps }) };
+        const { none, kept } = await keptEnds(ffmpegPath,
+            { inputPath, trim, duration: inputMeta?.duration, fps: inputMeta?.video?.fps });
+        if (none) return inputPath;
+        job.trim = { ...trim, kept };
     }
+    return null;
 }
 
 /**
  * The times of the first and last frames a trim keeps and of when the last one
- * goes, counted from where the trim starts. Null when nothing is trimmed, nothing is kept or the source can't be
- * read, or gives no frame rate to hold its last frame by.
+ * goes, counted from where the trim starts, as `kept`. That is null when nothing
+ * is trimmed, the source can't be read or it gives no frame rate to hold its
+ * last frame by. `none` is true when the trim is known to keep no frame.
  */
 async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps }) {
     const start = trim?.start > 0 ? trim.start : 0;
-    if (!(duration > 0) || !(fps > 0) || (!start && trim?.end == null)) return null;
+    if (!(duration > 0) || !(fps > 0) || (!start && trim?.end == null)) return { none: false, kept: null };
     const [first, last] = await Promise.all(["start", "end"].map(which => framesAt(ffmpegPath,
         // A neighbour of the last one, to tell a frame held to the cut from the source's end.
         { inputPath, which, start, end: trim.end, duration, fps, around: which === "end" ? 1 : 0, width: 64, height: 64 })));
-    if (!(first?.index >= 0) || !(last?.index >= 0)) return null;
+    if (!(first?.index >= 0) || !(last?.index >= 0)) return { none: Boolean(first?.none && last?.none), kept: null };
     // Frames before a start of 0:00 don't exist, so neither do negative times.
     const from = (reply) => Math.max(0, reply.frames[reply.index].time - start);
     const ending = last.frames[last.index];
@@ -230,7 +242,7 @@ async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps }) {
     // recording that is mostly still.
     const before = last.frames[last.index - 1];
     const ordinary = Math.min(1 / fps, ending.length || Infinity, before ? ending.time - before.time : Infinity);
-    return { first: from(first), last: from(last), until: from(last) + Math.max(ordinary, held) };
+    return { none: false, kept: { first: from(first), last: from(last), until: from(last) + Math.max(ordinary, held) } };
 }
 
 /**

@@ -8,7 +8,7 @@ const formats = require("./core/formats");
 const { createJob, createJoinJob, validateJob, validateJoin, defaultModeFor, STATUS } = require("./core/job");
 const { JobRunner, defaultConcurrency } = require("./core/runner");
 const { Batches } = require("./core/batches");
-const { buildArgs, evensOut } = require("./core/ffmpeg-args");
+const { buildArgs, trimsPicture } = require("./core/ffmpeg-args");
 const { framesAt, readKeptEnds } = require("./core/frames");
 const probe = require("./core/probe");
 const paths = require("./core/paths");
@@ -262,11 +262,20 @@ let reading = Promise.resolve();
  * is submitted at once, ahead of the runner's limit on how many run together.
  */
 function readKeptEndsInTurn(job) {
-    if (!job.join && !evensOut(job)) return null;
+    if (!job.join && !trimsPicture(job)) return null;
     const stopped = () => batches.isCancelled(job.id);
     const mine = reading.then(() => (stopped() ? null : readKeptEnds(getFfmpegPath(), job, stopped)));
     reading = mine.catch(() => {});
     return mine;
+}
+
+/** What to say of a trim that would write a file with no picture in it, or none at all. */
+function noPicture(job, inputPath) {
+    const error = job.join
+        ? `The trim of ${path.basename(inputPath)} has no picture in it. Make it longer.`
+        : "The trim has no picture in it. Make it longer.";
+    kit.log.error(`${job.join ? "Join" : "Conversion"} refused for ${inputPath}: its trim keeps no frame.`);
+    return { jobId: job.id, status: STATUS.ERROR, error };
 }
 
 async function runSubmittedJob(spec) {
@@ -308,10 +317,11 @@ async function runSubmittedJob(spec) {
         return { jobId: job.id, status: STATUS.ERROR, error: validation.errors[0] };
     }
 
-    await readKeptEndsInTurn(job);
+    const empty = await readKeptEndsInTurn(job);
 
     // Cancelled while its details were being read: the runner never had it.
     if (batches.isCancelled(job.id)) return { jobId: job.id, status: STATUS.CANCELLED };
+    if (empty) return noPicture(job, empty);
 
     const result = await runJobToCompletion(job);
 
@@ -344,8 +354,9 @@ async function runSubmittedJoin(spec) {
         return { jobId: job.id, status: STATUS.ERROR, error: validation.errors[0] };
     }
 
-    await readKeptEndsInTurn(job);
+    const empty = await readKeptEndsInTurn(job);
     if (batches.isCancelled(job.id)) return { jobId: job.id, status: STATUS.CANCELLED };
+    if (empty) return noPicture(job, empty);
 
     const result = await runJobToCompletion(job);
     if (result.status === STATUS.ERROR) {
@@ -441,7 +452,7 @@ kit.ipc.handle(IPC.JOB_PREVIEW, async (_event, spec) => {
         // file" onto an existing target previews "clip (1).mp4" — which is what
         // will actually be written.
         const { outputPath } = paths.resolveOutputPath(job);
-        if (evensOut(job)) {
+        if (trimsPicture(job)) {
             job.inputMeta = await probe.probe(job.inputPath);
             await readKeptEnds(getFfmpegPath(), job);
         }

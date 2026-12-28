@@ -298,7 +298,7 @@ test("conflict: Cancel All ends the run, not just the file it was answered on", 
     assert.match(renderer, /abort: \{ onClick: \(\) => api\.cancelConversions\(\) \}/);
     assert.match(renderer, /\$\("btn-join-cancel"\)\.addEventListener\("click", \(\) => \{ if \(joinRunning\) api\.cancelJob\(joinRunning\); \}\)/);
     assert.match(main, /app\.on\("will-quit", \(\) => \{\s*if \(runner\) runner\.cancelAll\(\);/, "quitting stops everything");
-    assert.match(main, /await probe\.probe\(job\.inputPath\);[^]*?if \(batches\.isCancelled\(job\.id\)\) return [^;]+;\s*const result = await runJobToCompletion\(job\);/,
+    assert.match(main, /await probe\.probe\(job\.inputPath\);[^]*?if \(batches\.isCancelled\(job\.id\)\) return [^;]+;\s*if \(empty\) return noPicture\(job, empty\);\s*const result = await runJobToCompletion\(job\);/,
         "a file cancelled while it was being probed must not be handed to the runner");
     assert.match(renderer, /cancel: "cancelAll",/,
         "Escape must resolve to Cancel All, which is what the checklist promises it does");

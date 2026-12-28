@@ -32,13 +32,13 @@ childProcess.spawn = (_command, args) => {
 
 const job = require("../src/core/job");
 const { Batches } = require("../src/core/batches");
-const { evensOut } = require("../src/core/ffmpeg-args");
+const { trimsPicture } = require("../src/core/ffmpeg-args");
 const { readKeptEnds } = require("../src/core/frames");
 
 /** main.js's own functions for a submitted job, with the runner replaced by a list. */
-function submitting() {
+function submitting(read = readKeptEnds) {
     const main = fs.readFileSync(path.join(__dirname, "..", "src", "main.js"), "utf8");
-    const code = ["readKeptEndsInTurn", "runSubmittedJob", "runSubmittedJoin"].map((name) => {
+    const code = ["readKeptEndsInTurn", "noPicture", "runSubmittedJob", "runSubmittedJoin"].map((name) => {
         const found = new RegExp(`^(async )?function ${name}\\([\\s\\S]*?^}`, "m").exec(main);
         assert.ok(found, `${name}() is in main.js`);
         return found[0];
@@ -46,7 +46,7 @@ function submitting() {
     const exported = [];
     const batches = new Batches({ cancelInRunner() {}, ask: async () => ({ choice: "skip", all: false }) });
     const context = vm.createContext({
-        ...job, batches, evensOut, readKeptEnds,
+        ...job, path, batches, trimsPicture, readKeptEnds: read,
         appSettings: () => ({ outputRouting: "alongside", outputDir: null, nameTemplate: "{name}", onConflict: "ask" }),
         probe: { probe: async () => ({ ok: false, error: "not asked for" }) },
         kit: { log: { warn() {}, error() {} } },
@@ -76,10 +76,24 @@ test("a batch at another frame rate has its frames read one file at a time", asy
     assert.equal(exported.length, 8, "and every card is still converted");
 });
 
-test("a batch at its own frame rate reads nothing first", async () => {
+test("a batch with no trimmed picture to write reads nothing first", async () => {
     const { runSubmittedJob, batches, exported } = submitting();
-    await Promise.all(["a", "b"].map(id => batches.run("batch", id, () => runSubmittedJob(card(id)))));
-    assert.deepEqual([started.length, exported.length], [0, 2]);
+    const cards = [{ ...card("whole"), trim: { start: null, end: null } }, card("copied", { mode: "copy" }),
+        { ...card("sound"), targetExt: "mp3" }, { ...card("song"), inputMeta: { ...INPUT_META, hasVideo: false } }];
+    await Promise.all(cards.map(one => batches.run("batch", one.id, () => runSubmittedJob(one))));
+    assert.deepEqual([started.length, exported.length], [0, 4]);
+});
+
+test("a trim with no picture in it is refused, and nothing is exported", async () => {
+    const { runSubmittedJob, runSubmittedJoin, batches, exported } = submitting(async (_ffmpeg, one) => (one.join ? one.join.clips[1].inputPath : one.inputPath));
+    const converted = await batches.run("batch", "a", () => runSubmittedJob(card("a")));
+    assert.deepEqual([converted.status, converted.error], [job.STATUS.ERROR, "The trim has no picture in it. Make it longer."]);
+
+    const clip = { inputPath: "one.mp4", trim: { start: 1, end: 3 }, duration: 10, hasVideo: true, hasAudio: false, width: 128, height: 32, fps: 25 };
+    const spec = { id: "join", clips: [clip, { ...clip, inputPath: "two.mp4" }], strategy: "filter", targetExt: "mp4", output: { dir: "out", name: "joined" } };
+    const joined = await batches.run("join", "join", () => runSubmittedJoin(spec), "join");
+    assert.deepEqual([joined.status, joined.error], [job.STATUS.ERROR, "The trim of two.mp4 has no picture in it. Make it longer."]);
+    assert.deepEqual(exported, []);
 });
 
 test("a cancelled card isn't read, and doesn't hold up the next batch", async () => {

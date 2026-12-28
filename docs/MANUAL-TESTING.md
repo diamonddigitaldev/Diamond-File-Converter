@@ -3209,6 +3209,10 @@ a 4K video.
       says it was cancelled, and no file is left.
 - [ ] Trim a screen recording that ends on a still screen. The file is as long
       as the trim.
+- [ ] Do that with a recording that has no sound, to MP4 and to MKV.
+- [ ] Trim a screen recording to a stretch where nothing moves at all, and
+      convert. The card says "Failed: The trim has no picture in it. Make it
+      longer.", and no file is written. In Join, the message names the file.
 
 ### The trim itself
 

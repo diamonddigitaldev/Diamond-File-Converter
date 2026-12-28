@@ -72,6 +72,9 @@ const CLIPS = {
     // A still screen: frame 30 is held for three seconds.
     "held.mp4":   { rate: "25", fps: 14, codec: ["-vf", "settb=1/90000,setpts='(N*0.04+3*gt(N,30))/TB'",
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-video_track_timescale", "90000"] },
+    // The same as most recorders write it, which doesn't say how long a frame is held.
+    "reordered.mp4": { rate: "25", fps: 14, codec: ["-vf", "settb=1/90000,setpts='(N*0.04+3*gt(N,30))/TB'",
+        "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000"] },
     // Stiller: a short burst, then a frame every eight seconds or so.
     "sparse.mp4": { rate: "25", fps: 0.6, codec: ["-frames:v", "20", "-vf", "settb=1/90000,setpts='if(lt(N,15),N*0.04,0.6+(N-15)*7.8)/TB'",
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-video_track_timescale", "90000"] },
@@ -261,6 +264,46 @@ test("a trimmed clip in a join ends, whatever comes after it", { skip }, async (
         assert.equal(status, 0, `${label} never finished`);
         assert.equal((await numbersIn(outputPath)).length, count, label);
     }
+});
+
+for (const name of ["held.mp4", "reordered.mp4"]) {
+    test(`${name}, silent and still to the cut, keeps its full length in every format`, { skip }, async () => {
+        const source = await clip(name);
+        for (const targetExt of ["mp4", "mov", "mkv", "webm", "avi", "wmv", "flv", "gif"]) {
+            const job = createJob({ inputPath: source.inputPath, targetExt, trim: { start: 1, end: 3.5 } });
+            job.inputMeta = { duration: source.duration, video: { fps: source.fps, tickRate: 25 } };
+            await readKeptEnds(ffmpeg, job);
+            const outputPath = path.join(dir, `still-${exports_++}.${targetExt}`);
+            const { status, stderr } = await runToEnd(buildArgs(job, { outputPath, progress: false }));
+            assert.equal(status, 0, stderr.slice(-400));
+            const length = await lengthOf(outputPath);
+            assert.ok(Math.abs(length - 2.5) < 0.2, `${targetExt}: ${length}s, not 2.5s`);
+            assert.equal((await numbersIn(outputPath)).at(-1), 30, targetExt);
+        }
+    });
+}
+
+test("a trim with no picture in it is told apart from one with a picture", { skip }, async () => {
+    for (const [name, trim, empty] of [
+        ["held.mp4", { start: 1.5, end: 3.5 }, true], ["reordered.mp4", { start: 1.5, end: 3.5 }, true],
+        ["tail.mp4", { start: 5, end: 7 }, true], ["tail.mp4", { start: 5, end: null }, true],
+        ["even.mp4", { start: 1.001, end: 1.03 }, true], ["even.mp4", { start: 1.001, end: 1.05 }, false],
+        ["held.mp4", { start: 1, end: 3.5 }, false], ["held.mp4", { start: 1.5, end: 4.3 }, false], ["tail.mp4", { start: 3, end: 7 }, false],
+    ]) {
+        const source = await clip(name);
+        const label = `${name} ${trim.start}–${trim.end}`;
+        const wanted = empty ? source.inputPath : null;
+        for (const [targetExt, mode] of [["mp4"], ["avi"], ["png", "frames"]]) {
+            const job = createJob({ inputPath: source.inputPath, targetExt, trim, ...(mode ? { mode } : {}) });
+            job.inputMeta = { duration: source.duration, video: { fps: source.fps } };
+            assert.equal(await readKeptEnds(ffmpeg, job), wanted, `${label} ${targetExt}`);
+        }
+        const whole = { ...(await clip("even.mp4")), trim: { start: null, end: null }, hasVideo: true };
+        assert.equal(await readKeptEnds(ffmpeg, { join: { strategy: "filter", clips: [whole, { ...source, trim, hasVideo: true }] } }), wanted, `${label} join`);
+    }
+    const unreadable = createJob({ inputPath: path.join(dir, "missing.mp4"), targetExt: "mp4", trim: { start: 1, end: 2 } });
+    unreadable.inputMeta = { duration: 9, video: { fps: 25 } };
+    assert.equal(await readKeptEnds(ffmpeg, unreadable), null, "not being able to look isn't an answer");
 });
 
 test("a mostly still recording ends where the trim does", { skip }, async () => {

@@ -138,8 +138,16 @@ function buildArgs(job, opts = {}) {
         // it a frame. Where the rate isn't constant the frame is written once
         // with its length, which is cut.
         if (span != null && hasPicture && mode === formats.MODE.TRANSCODE) {
-            if (!job.trim.kept) args.push("-t", formatSeconds(span + 2 / outputRate(job)));
-            args.push("-bsf:v", `setts=pts=PTS:dts=DTS:duration=min(DURATION\\,max(1\\,${formatSeconds(span)}/TB-PTS))`);
+            const { kept } = job.trim;
+            const evened = kept && evensOut(job);
+            if (!evened) args.push("-t", formatSeconds(span + 2 / outputRate(job)));
+            const upTo = (seconds) => `max(1\\,${formatSeconds(seconds)}/TB-PTS)`;
+            const short = `min(DURATION\\,${upTo(span)})`;
+            // Many files don't say how long a frame is held, only when the next
+            // one comes. The next is past the cut, so the last is given its
+            // length here, from when it was read to go.
+            args.push("-bsf:v", `setts=pts=PTS:dts=DTS:duration=${kept && !evened
+                ? `if(gte(PTS*TB\\,${(kept.last - 0.5 / outputRate(job)).toFixed(6)})\\,${upTo(kept.until)}\\,${short})` : short}`);
         }
     }
 
@@ -350,13 +358,19 @@ function outputRate(job) {
     return job.video?.fps || Math.min(tickRate || Infinity, Math.max(fps || 0, DEFAULT_ASSEMBLE_FPS));
 }
 
-/** Does this conversion put a trimmed picture on another frame rate? */
-function evensOut(job) {
+/** Does this conversion write a picture that was trimmed? Copying one keeps whole stretches, whatever the trim. */
+function trimsPicture(job) {
     const target = formats.getFormat(job.output?.ext);
-    return Boolean(job.video?.fps) && (job.trim?.start > 0 || job.trim?.end != null)
+    return (job.trim?.start > 0 || job.trim?.end != null)
         && (job.mode === formats.MODE.TRANSCODE || job.mode === formats.MODE.FRAMES)
-        && (job.video.mode ?? STREAM_MODE.ENCODE) === STREAM_MODE.ENCODE
-        && target?.kind !== formats.KIND.AUDIO;
+        && (job.video?.mode ?? STREAM_MODE.ENCODE) === STREAM_MODE.ENCODE
+        && target?.kind !== formats.KIND.AUDIO
+        && job.inputMeta?.hasVideo !== false && !job.inputMeta?.isStill;
+}
+
+/** Does it also put that picture on another frame rate? */
+function evensOut(job) {
+    return Boolean(job.video?.fps) && trimsPicture(job);
 }
 
 /**
@@ -543,7 +557,7 @@ function buildFrameCountArgs(inputPath) {
 }
 
 module.exports = {
-    evensOut,
+    trimsPicture,
     buildArgs,
     buildJoinArgs,
     buildFrameCountArgs,
