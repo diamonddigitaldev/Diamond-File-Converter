@@ -15,10 +15,8 @@
 // doesn't: main reads the file's details first, and a cancel that arrived
 // meanwhile found nothing to stop, so the file converted anyway.
 
-const paths = require("./paths");
-
 /** Turn a chosen action into the result the runner expects. */
-function applyConflictChoice(choice, candidatePath, isDirectory) {
+function applyConflictChoice(choice) {
     if (choice === "cancel") return { action: "cancel" };
     // The runner has always known how to settle a job as Skipped — it is what
     // the per-card "Skip the file" policy resolves to — but nothing ever
@@ -26,11 +24,9 @@ function applyConflictChoice(choice, candidatePath, isDirectory) {
     // card reading Cancelled instead. Same status vocabulary, now reachable
     // from the dialog too.
     if (choice === "skip") return { action: "skip" };
-    if (choice === "overwrite") return { action: "write", outputPath: candidatePath };
-    return {
-        action: "write",
-        outputPath: isDirectory ? paths.getUniqueDirPath(candidatePath) : paths.getUniquePath(candidatePath),
-    };
+    if (choice === "overwrite") return { action: "write" };
+    // The runner picks the name: it knows the ones other jobs are about to write.
+    return { action: "unique" };
 }
 
 class Batches {
@@ -55,11 +51,12 @@ class Batches {
      * between two files of the same batch whenever the later one is still
      * being probed. The file being prompted about is itself one of the jobs,
      * so a batch can't end while its prompt is open.
+     * @param {"conversion" | "join"} [kind] Which view's Cancel stops it.
      */
-    async run(batchId, jobId, work) {
+    async run(batchId, jobId, work, kind = "conversion") {
         let batch = this.byId.get(batchId);
         if (!batch) {
-            batch = { id: batchId, jobs: new Set(), cancelled: new Set(), choice: null };
+            batch = { id: batchId, jobs: new Set(), cancelled: new Set(), choice: null, kind, startedAt: performance.now() };
             this.byId.set(batchId, batch);
         }
         batch.jobs.add(jobId);
@@ -72,6 +69,15 @@ class Batches {
             this.byJob.delete(jobId);
             if (batch.jobs.size === 0) this.byId.delete(batch.id);
         }
+    }
+
+    /**
+     * When the job's batch was submitted, which the runner compares with when a
+     * file was finished. Not when the job reached the runner: its details are
+     * read first, and an earlier file of the same batch can finish meanwhile.
+     */
+    startedAt(jobId) {
+        return this.byJob.get(jobId)?.startedAt;
     }
 
     /** Has this job been cancelled since it was submitted? */
@@ -88,9 +94,11 @@ class Batches {
         return true;
     }
 
-    /** Cancel every job of every batch. */
-    cancelAll() {
-        for (const jobId of [...this.byJob.keys()]) this.cancelJob(jobId);
+    /** Cancel every conversion, whichever batch it's in. A join has its own Cancel. */
+    cancelConversions() {
+        for (const [jobId, batch] of [...this.byJob]) {
+            if (batch.kind === "conversion") this.cancelJob(jobId);
+        }
     }
 
     /**
@@ -100,21 +108,26 @@ class Batches {
      * first answer came back — so ticking "apply to all remaining" had no
      * effect on the prompts already queued behind it. Chaining means each
      * re-reads the choice after the previous one has settled.
+     * @param {() => boolean} [isResult] Is the file another job's result?
      */
-    resolveConflict(job, candidatePath, isDirectory) {
-        const mine = this.promptChain.then(() => this._prompt(job, candidatePath, isDirectory));
+    resolveConflict(job, candidatePath, isDirectory, isResult = () => false) {
+        const mine = this.promptChain.then(() => this._prompt(job, candidatePath, isDirectory, isResult));
         this.promptChain = mine.then(() => {}, () => {});
         return mine;
     }
 
-    async _prompt(job, candidatePath, isDirectory) {
+    async _prompt(job, candidatePath, isDirectory, isResult) {
         // Cancel All marks every job of the batch, so a prompt chained behind
         // the one it was answered on is never shown. Six colliding files once
         // meant six presses of a button labelled All.
         if (this.isCancelled(job.id)) return { action: "cancel" };
 
         const batch = this.byJob.get(job.id);
-        if (batch?.choice) return applyConflictChoice(batch.choice, candidatePath, isDirectory);
+        // "Overwrite, for all" is about the files that were there. Two files of
+        // one run with the same output name would lose the first one's result
+        // to it, so that's asked about each time.
+        const askedOverResult = isResult();
+        if (batch?.choice && !(batch.choice === "overwrite" && askedOverResult)) return applyConflictChoice(batch.choice);
 
         const { choice, all } = await this.ask(candidatePath, isDirectory);
 
@@ -126,7 +139,7 @@ class Batches {
         if (all && batch) batch.choice = choice;
         // Cancelled while the prompt was open: the answer comes too late.
         if (this.isCancelled(job.id)) return { action: "cancel" };
-        return applyConflictChoice(choice, candidatePath, isDirectory);
+        return { ...applyConflictChoice(choice), askedOverResult };
     }
 }
 

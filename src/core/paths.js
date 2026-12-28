@@ -14,10 +14,11 @@ const formats = require("./formats");
 
 /**
  * The next free filename: "file (1).ext", "file (2).ext", ...
- * Lifted unchanged from main.js so existing behaviour is preserved exactly.
+ * `isTaken` says which names aren't free. By default that's what is on disk;
+ * the runner adds the names its other jobs are about to write.
  */
-function getUniquePath(filePath) {
-    if (!fs.existsSync(filePath)) return filePath;
+function getUniquePath(filePath, isTaken = fs.existsSync) {
+    if (!isTaken(filePath)) return filePath;
     const ext = path.extname(filePath);
     const stem = path.basename(filePath, ext);
     const dir = path.dirname(filePath);
@@ -26,20 +27,29 @@ function getUniquePath(filePath) {
     do {
         candidate = path.join(dir, `${stem} (${i})${ext}`);
         i++;
-    } while (fs.existsSync(candidate));
+    } while (isTaken(candidate));
     return candidate;
 }
 
 /** The next free directory name: "dir (1)", "dir (2)", ... */
-function getUniqueDirPath(dirPath) {
-    if (!fs.existsSync(dirPath)) return dirPath;
+function getUniqueDirPath(dirPath, isTaken = fs.existsSync) {
+    if (!isTaken(dirPath)) return dirPath;
     let i = 1;
     let candidate;
     do {
         candidate = `${dirPath} (${i})`;
         i++;
-    } while (fs.existsSync(candidate));
+    } while (isTaken(candidate));
     return candidate;
+}
+
+/**
+ * The same string for every spelling of one path, to compare paths by. Windows
+ * and macOS don't tell "Clip.mp4" from "clip.mp4".
+ */
+function pathKey(filePath) {
+    const full = path.resolve(filePath);
+    return process.platform === "linux" ? full : full.toLowerCase();
 }
 
 /**
@@ -129,8 +139,8 @@ function resolveOutputPath(job, context = {}) {
     const isDirectory = formats.producesDirectory(job.mode);
     const candidate = isDirectory ? path.join(dir, name) : path.join(dir, `${name}.${targetExt}`);
 
-    const exists = fs.existsSync(candidate);
-    if (!exists) return { outputPath: candidate, isDirectory, action: "write" };
+    const isTaken = context.isTaken ?? fs.existsSync;
+    if (!isTaken(candidate)) return { outputPath: candidate, isDirectory, action: "write" };
 
     switch (job.output.onConflict) {
         case CONFLICT.OVERWRITE:
@@ -142,7 +152,7 @@ function resolveOutputPath(job, context = {}) {
         case CONFLICT.UNIQUE:
         default:
             return {
-                outputPath: isDirectory ? getUniqueDirPath(candidate) : getUniquePath(candidate),
+                outputPath: isDirectory ? getUniqueDirPath(candidate, isTaken) : getUniquePath(candidate, isTaken),
                 isDirectory,
                 action: "write",
             };
@@ -154,11 +164,11 @@ function resolveOutputPath(job, context = {}) {
  * has finished: "clip.dfc-partial.mp4" beside "clip.mp4". The extension stays
  * last because ffmpeg picks the muxer from it.
  */
-function getStagingPath(outputPath, isDirectory) {
-    if (isDirectory) return getUniqueDirPath(`${outputPath}.dfc-partial`);
+function getStagingPath(outputPath, isDirectory, isTaken = fs.existsSync) {
+    if (isDirectory) return getUniqueDirPath(`${outputPath}.dfc-partial`, isTaken);
     const ext = path.extname(outputPath);
     const stem = path.basename(outputPath, ext);
-    return getUniquePath(path.join(path.dirname(outputPath), `${stem}.dfc-partial${ext}`));
+    return getUniquePath(path.join(path.dirname(outputPath), `${stem}.dfc-partial${ext}`), isTaken);
 }
 
 /** Create the directory an output will be written into. */
@@ -171,6 +181,7 @@ function ensureParentDir(outputPath, isDirectory) {
 module.exports = {
     getUniquePath,
     getUniqueDirPath,
+    pathKey,
     applyNameTemplate,
     sanitiseName,
     resolveOutputDir,

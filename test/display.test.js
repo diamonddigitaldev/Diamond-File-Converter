@@ -948,6 +948,14 @@ test("convert: a card's run and the bar's overlap, and no file is sent twice", a
     assert.equal(h.bar().canClear, true);
 });
 
+test("convert: a join on its own doesn't turn the bar's button into Cancel", () => {
+    const h = convertHarness(["pending"]);
+    h.do(`joinRunning = "join"; render();`);
+    assert.deepEqual([h.bar().running, h.bar().canRun, h.bar().summary], [false, true, "1 file queued"]);
+    h.do(`jobs = []; render();`);
+    assert.equal(h.barShown(), false);
+});
+
 test("convert: a card sent back to Ready mid-run leaves the run, so the bar still ends full", async () => {
     const h = convertHarness(["pending", "pending"]);
     h.do("startConversion();");

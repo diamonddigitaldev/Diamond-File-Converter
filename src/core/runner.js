@@ -28,9 +28,12 @@ class JobRunner extends EventEmitter {
      * @param {object} options
      * @param {string} options.ffmpegPath
      * @param {number} [options.concurrency]
-     * @param {(job, candidatePath) => Promise<{action: string, outputPath?: string}>} [options.conflictResolver]
-     *        Called when a job's conflict policy is "ask". Must resolve to
-     *        { action: "write" | "skip" | "cancel", outputPath }.
+     * @param {(job, candidatePath, isResult: () => boolean) => Promise<{action: string, askedOverResult?: boolean}>} [options.conflictResolver]
+     *        Called when a job's output already exists and its policy is "ask",
+     *        or when it's another job's result (_isResult), which isResult()
+     *        tells. Must resolve to { action }: "write" (over it), "unique",
+     *        "skip" or "cancel". askedOverResult: the person said to write over
+     *        it while isResult() was true. Without that it's called again.
      * @param {typeof spawn} [options.spawn] Seam for tests, so the pool can be
      *        driven without starting ffmpeg. Injected the same way ffmpegPath
      *        and conflictResolver are.
@@ -46,6 +49,12 @@ class JobRunner extends EventEmitter {
         this.active = new Map();      // jobId -> { job, child, outputPath, isDirectory }
         this.reserved = new Set();    // jobIds waiting on a conflict answer
         this.results = new Map();     // jobId -> result
+        // The paths jobs are writing or will put their output at, by pathKey:
+        // the job ids, in the order they'll be written. ffmpeg creates its
+        // output a moment after it starts, so the disk alone can't say that a
+        // name is taken: two files both bound for clip.mp4 wrote over each other.
+        this.claims = new Map();
+        this.finished = new Map();    // pathKey of an output -> when it was finished
         this.running = false;
         this.paused = false;
         this._cancelledAll = false;
@@ -57,13 +66,17 @@ class JobRunner extends EventEmitter {
     }
 
     enqueue(job) {
+        job.submittedAt ??= performance.now();
         this.queue.push(job);
         if (this.running && !this.paused) this._pump();
         return job.id;
     }
 
     enqueueAll(jobs) {
-        for (const job of jobs) this.queue.push(job);
+        for (const job of jobs) {
+            job.submittedAt ??= performance.now();
+            this.queue.push(job);
+        }
         if (this.running && !this.paused) this._pump();
         return jobs.map(j => j.id);
     }
@@ -100,6 +113,11 @@ class JobRunner extends EventEmitter {
         const entry = this.active.get(jobId);
         if (entry) {
             entry.cancelled = true;
+            // Its ffmpeg has already ended, so no "close" is coming to settle it.
+            if (entry.complete) {
+                entry.complete();
+                return true;
+            }
             // Outright: asked politely on Linux, ffmpeg finishes encoding what it
             // holds first, for a file that's then deleted. Windows always kills.
             try { entry.child.kill("SIGKILL"); } catch (_) { /* already gone */ }
@@ -153,10 +171,16 @@ class JobRunner extends EventEmitter {
         // -- Decide where this is going ---------------------------------------
         let resolved;
         try {
-            resolved = paths.resolveOutputPath(job);
+            resolved = paths.resolveOutputPath(job, { isTaken: (p) => this._isTaken(p) });
         } catch (err) {
             this._finish(job, { status: STATUS.ERROR, error: err.message });
             return;
+        }
+
+        // The Overwrite setting is about files that were there before. Another
+        // job's result is never replaced without asking.
+        if (resolved.action === "write" && this._isResult(resolved.outputPath, job)) {
+            resolved = { ...resolved, action: "ask" };
         }
 
         if (resolved.action === "skip") {
@@ -168,9 +192,7 @@ class JobRunner extends EventEmitter {
             if (!this.conflictResolver) {
                 // Without a resolver, falling back to a unique name is safer
                 // than overwriting something the user did not agree to lose.
-                resolved = { ...resolved, outputPath: resolved.isDirectory
-                    ? paths.getUniqueDirPath(resolved.outputPath)
-                    : paths.getUniquePath(resolved.outputPath) };
+                resolved = this._withFreeName(resolved);
             } else {
                 // The job holds a pool slot for as long as the prompt is open.
                 // Without this it is in neither `active` nor `queue`, so the
@@ -179,9 +201,16 @@ class JobRunner extends EventEmitter {
                 // still looking at the first dialog — which is what discarded
                 // "apply to all remaining files" half way through a batch.
                 this.reserved.add(job.id);
+                const isResult = () => this._isResult(resolved.outputPath, job);
                 let answer;
                 try {
-                    answer = await this.conflictResolver(job, resolved.outputPath);
+                    // "Overwrite" may have been said of the file that was there
+                    // before, and another job have taken its place since: then
+                    // it's asked again. Nothing awaits between this check and
+                    // the claim below, so no other job can come in between.
+                    do {
+                        answer = await this.conflictResolver(job, resolved.outputPath, isResult);
+                    } while (!this._cancelledAll && answer?.action === "write" && !answer.askedOverResult && isResult());
                 } finally {
                     this.reserved.delete(job.id);
                 }
@@ -205,7 +234,7 @@ class JobRunner extends EventEmitter {
                     this._pump();
                     return;
                 }
-                if (answer.outputPath) resolved = { ...resolved, outputPath: answer.outputPath };
+                if (answer.action === "unique") resolved = this._withFreeName(resolved);
             }
         }
 
@@ -217,9 +246,11 @@ class JobRunner extends EventEmitter {
         // partial-output cleanup deleted the file being replaced, and ffmpeg
         // always fails onto its own input ("cannot edit existing files
         // in-place"), so Replace on a same-format card deleted the original.
-        const writePath = fs.existsSync(outputPath)
-            ? paths.getStagingPath(outputPath, isDirectory)
+        const writePath = this._isTaken(outputPath)
+            ? paths.getStagingPath(outputPath, isDirectory, (p) => this._isTaken(p))
             : outputPath;
+        this._claim(job.id, outputPath);
+        if (writePath !== outputPath) this._claim(job.id, writePath);
 
         try {
             paths.ensureParentDir(writePath, isDirectory);
@@ -283,6 +314,7 @@ class JobRunner extends EventEmitter {
         });
 
         child.on("error", (err) => {
+            if (this.active.get(job.id) !== entry) return;
             this.active.delete(job.id);
             this._cleanupTemp(entry.tempDir);
             this._cleanupPartial(writePath, isDirectory);
@@ -290,9 +322,8 @@ class JobRunner extends EventEmitter {
             this._pump();
         });
 
-        child.on("close", (code) => {
+        const complete = (code) => {
             this.active.delete(job.id);
-            this._cleanupTemp(entry.tempDir);
 
             if (entry.cancelled || this._cancelledAll) {
                 this._cleanupPartial(writePath, isDirectory);
@@ -324,7 +355,68 @@ class JobRunner extends EventEmitter {
             }
 
             this._pump();
+        };
+
+        child.on("close", (code) => {
+            // A "close" can follow an "error", which has settled the job. Its
+            // paths may be another job's by now, so it must not clean them up.
+            if (this.active.get(job.id) !== entry) return;
+            this._cleanupTemp(entry.tempDir);
+
+            // Told to replace a file another job is still writing: this one's
+            // goes in once that one is finished with, and keeps its slot until
+            // then. It can't wait forever, as a job only waits for earlier ones.
+            if (code === 0 && !entry.cancelled && !this._cancelledAll && !this._isNext(job.id, outputPath)) {
+                entry.complete = () => complete(code);
+                return;
+            }
+            complete(code);
         });
+    }
+
+    /** Is there a file here, or a job that's going to write one? */
+    _isTaken(outputPath) {
+        return this.claims.has(paths.pathKey(outputPath)) || fs.existsSync(outputPath);
+    }
+
+    /**
+     * Is this path another job's result: being written now, or finished since
+     * this job was submitted? Whoever submitted it can't have known of that
+     * file, so neither the Overwrite setting nor an answer given for the rest
+     * of a run covers it. A result that was there already is any other file.
+     */
+    _isResult(outputPath, job) {
+        const key = paths.pathKey(outputPath);
+        if (this.claims.has(key)) return true;
+        return this.finished.get(key) >= job.submittedAt && fs.existsSync(outputPath);
+    }
+
+    _withFreeName(resolved) {
+        const next = resolved.isDirectory ? paths.getUniqueDirPath : paths.getUniquePath;
+        return { ...resolved, outputPath: next(resolved.outputPath, (p) => this._isTaken(p)) };
+    }
+
+    _claim(jobId, outputPath) {
+        const key = paths.pathKey(outputPath);
+        this.claims.set(key, [...(this.claims.get(key) ?? []), jobId]);
+    }
+
+    /** Has every job that claimed this path before this one finished with it? */
+    _isNext(jobId, outputPath) {
+        return this.claims.get(paths.pathKey(outputPath))?.[0] === jobId;
+    }
+
+    /** Give up a settled job's paths, and let a job waiting for one of them go on. */
+    _release(jobId) {
+        for (const [key, jobIds] of [...this.claims]) {
+            const left = jobIds.filter((id) => id !== jobId);
+            if (left.length === jobIds.length) continue;
+            if (left.length === 0) this.claims.delete(key);
+            else this.claims.set(key, left);
+        }
+        for (const entry of [...this.active.values()]) {
+            if (entry.complete && this._isNext(entry.job.id, entry.outputPath)) entry.complete();
+        }
     }
 
     _finish(job, result) {
@@ -334,7 +426,9 @@ class JobRunner extends EventEmitter {
 
         const payload = { jobId: job.id, ...result };
         this.results.set(job.id, payload);
+        if (result.status === STATUS.DONE) this.finished.set(paths.pathKey(result.outputPath), performance.now());
         this.emit("status", payload);
+        this._release(job.id);
     }
 
     /**

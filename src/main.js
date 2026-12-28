@@ -189,8 +189,8 @@ const batches = new Batches({
  * to answer once for the whole batch, converting fifty files into a folder
  * that already has them would mean fifty prompts.
  */
-function resolveConflict(job, candidatePath) {
-    return batches.resolveConflict(job, candidatePath, formats.producesDirectory(job.mode));
+function resolveConflict(job, candidatePath, isResult) {
+    return batches.resolveConflict(job, candidatePath, formats.producesDirectory(job.mode), isResult);
 }
 
 // The prompts the page has been asked and hasn't answered: id -> resolve.
@@ -235,6 +235,7 @@ kit.ipc.handle(IPC.CONFLICT_ANSWER, (_event, id, answer) => {
 function runJobToCompletion(job) {
     return new Promise((resolve) => {
         const active = getRunner();
+        job.submittedAt = batches.startedAt(job.id);
 
         const onStatus = (payload) => {
             if (payload.jobId !== job.id) return;
@@ -335,13 +336,14 @@ async function runSubmittedJoin(spec) {
     return result;
 }
 
-kit.ipc.handle(IPC.JOIN_RUN, (_event, spec) => batches.run(spec.id, spec.id, () => runSubmittedJoin(spec)));
+kit.ipc.handle(IPC.JOIN_RUN, (_event, spec) => batches.run(spec.id, spec.id, () => runSubmittedJoin(spec), "join"));
 
 kit.ipc.handle(IPC.JOB_CANCEL, (_event, jobId) => batches.cancelJob(jobId));
-// The footer's Cancel stops everything under way. Not the runner's cancelAll():
-// that cancels whatever it's given until it goes idle, so a card started while
-// the last FFmpeg was still closing was cancelled too.
-kit.ipc.handle(IPC.QUEUE_CANCEL_ALL, () => batches.cancelAll());
+// Convert's Cancel stops every conversion. A join has its own, in Join, which
+// is a JOB_CANCEL. Not the runner's cancelAll(), which quitting uses: that
+// cancels whatever it's given until it goes idle, so a card started while the
+// last FFmpeg was still closing was cancelled too.
+kit.ipc.handle(IPC.QUEUE_CANCEL_ALL, () => batches.cancelConversions());
 kit.ipc.handle(IPC.QUEUE_SET_CONCURRENCY, (_event, n) => {
     getRunner().setConcurrency(n);
     kit.settings.set({ concurrency: n });

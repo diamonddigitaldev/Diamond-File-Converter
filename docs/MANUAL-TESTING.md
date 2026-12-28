@@ -3083,7 +3083,7 @@ What changes in the app:
 - [ ] Select the converting card and a Ready one. The bar says **Convert 1
       Selected**.
 - [ ] While the bar's run is on, its button is **Cancel**, and it stops
-      everything, the card started on its own included.
+      every conversion, the card started on its own included.
 - [ ] Remove every card while files convert. The bar stays, with **Cancel**,
       and goes once they've ended. Do it again and press Cancel: they stop.
 - [ ] Remove a card while it converts and add the same file again. Its card
@@ -3106,3 +3106,50 @@ What changes in the app:
 - [ ] Select files with no format in common. The note fits, and the buttons go
       onto a line of their own if they need to.
 - [ ] Look at the cards and both bars in light and dark themes.
+
+## Files with the same output name, and Cancel in Convert and Join (2026-12-28)
+
+What changes in the app:
+
+- **Two files with the same output name are both kept.** `clip.mov` and
+  `clip.avi` in one folder, both converting to MP4, used to write over each
+  other. **File Already Exists** now asks about the second one, even while the
+  first is still converting. It covers cards run on their own, and joins.
+- **Overwrite doesn't cover a file made in the same run.** With **If it
+  already exists** set to Overwrite, or Overwrite applied to all, the app still
+  asks before replacing one.
+- **Overwrite waits.** Told to replace a file that's still being written, the
+  second one goes in once the first has finished.
+- **Cancel in Convert no longer stops a join.** Join has its own Cancel. Closing
+  the app still stops both.
+
+> **Status: not yet run by hand.**
+
+You need two long videos with the same name and different types, such as
+`clip.mov` and `clip.avi`, in one folder with no `clip.mp4`.
+
+### The same output name
+
+- [ ] Add both, choose MP4 for all and press **Convert**. **File Already
+      Exists** asks about `clip.mp4` once. Choose **Save as New**. Both end at
+      **Converted**, and `clip.mp4` and `clip (1).mp4` both play, one from each
+      video.
+- [ ] Delete the two MP4s. Press **Convert** on one card, then on the other.
+      It asks. Choose **Save as New**, then cancel the second card. The first
+      carries on, and only `clip.mp4` is left.
+- [ ] Delete it. Set **If it already exists** to Overwrite for both, then
+      convert them together. It still asks.
+- [ ] Convert both again and choose **Overwrite** this time. Both end at
+      **Converted**, and `clip.mp4` is the second video.
+- [ ] Start a join named `clip` as MP4 into the same folder. While it runs,
+      convert `clip.mov` to MP4. It asks.
+
+### Cancel in Convert and in Join
+
+- [ ] Start a long join. In Convert, with cards ready, the bar's button still
+      says **Convert**.
+- [ ] Press it, then press **Cancel**. The conversions stop and the join
+      carries on.
+- [ ] Convert again, and press **Cancel** in Join. The join stops and the
+      conversions carry on.
+- [ ] Start both and close the app. In Task Manager, no FFmpeg is left running.
