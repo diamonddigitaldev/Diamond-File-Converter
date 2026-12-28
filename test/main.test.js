@@ -38,8 +38,8 @@ test("conflict: main.js still threads the user's setting into the job", () => {
         "main.js must pass settings.onConflict into createJob, or the prompt is unreachable");
     assert.match(main, /conflictResolver:\s*resolveConflict/,
         "the runner must be given the resolver");
-    assert.match(main, /function resolveConflict\(job, candidatePath, isResult\) \{\s*return batches\.resolveConflict\([^;]+, isResult\);/,
-        "without isResult, Overwrite for all covers this run's own results");
+    assert.match(main, /function resolveConflict\(job, candidatePath, look\) \{\s*return batches\.resolveConflict\([^;]+, look\);/,
+        "without look, Overwrite for all covers this run's own results");
     assert.match(main, /job\.submittedAt = batches\.startedAt\(job\.id\);[^]*?active\.enqueue\(job\);/,
         "timed from the press, not from when its details had been read");
 });

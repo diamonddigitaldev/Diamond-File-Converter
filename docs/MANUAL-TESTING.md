@@ -3115,9 +3115,9 @@ What changes in the app:
   `clip.avi` in one folder, both converting to MP4, used to write over each
   other. **File Already Exists** now asks about the second one, even while the
   first is still converting. It covers cards run on their own, and joins.
-- **Overwrite doesn't cover a file made in the same run.** With **If it
-  already exists** set to Overwrite, or Overwrite applied to all, the app still
-  asks before replacing one.
+- **Overwrite and Skip don't cover a file made in the same run.** With **If it
+  already exists** set to either, or either applied to all files, the app still
+  asks about one.
 - **Overwrite waits.** Told to replace a file that's still being written, the
   second one goes in once the first has finished.
 - **Cancel in Convert no longer stops a join.** Join has its own Cancel. Closing

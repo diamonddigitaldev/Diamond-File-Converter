@@ -35,8 +35,8 @@ function harness(t, { concurrency = 4 } = {}) {
     });
     const runner = new JobRunner({
         concurrency,
-        conflictResolver: (job, candidate, isResult) =>
-            batches.resolveConflict(job, candidate, formats.producesDirectory(job.mode), isResult),
+        conflictResolver: (job, candidate, look) =>
+            batches.resolveConflict(job, candidate, formats.producesDirectory(job.mode), look),
         spawn: (_ffmpeg, args) => {
             const source = path.basename(args[args.indexOf("-i") + 1]);
             const target = args[args.length - 1];
@@ -280,7 +280,7 @@ test("names: two files replacing the same one don't share a part-written file", 
     await settle();
     h.asked[0].answer("overwrite");
     // Answered before either has created its file, as "Overwrite" twice in a hurry is.
-    while (h.asked.length < 2) await null;
+    for (let i = 0; i < 100 && h.asked.length < 2; i++) await null;
     h.asked[1].answer("overwrite");
     await settle();
     assert.equal(h.asked.length, 2, "asked once for each file, not again");
@@ -311,6 +311,67 @@ test("names: Overwrite said of the old file is asked again if another job has re
     h.children.get("clip.mov").succeed();
     await settle();
     assert.equal(h.read("clip (1).mp4"), "all of clip.mov");
+});
+
+test("names: the Skip setting asks about another file's result, which may yet fail", async (t) => {
+    const h = harness(t);
+    h.convert("clip.mov", "bar", { onConflict: CONFLICT.SKIP });
+    h.convert("clip.avi", "bar", { onConflict: CONFLICT.SKIP });
+    await settle();
+    assert.equal(h.results["clip.avi"], undefined, "skipped for a file that isn't there");
+    assert.deepEqual(h.asked.map((p) => p.name), ["clip.mp4"]);
+    h.children.get("clip.mov").end(1);
+    await settle();
+    h.asked[0].answer("unique");
+    await settle();
+    h.children.get("clip.avi").succeed();
+    await settle();
+    assert.equal(h.read("clip.mp4"), "all of clip.avi", "the name is free again");
+});
+
+test("names: Skip, for all, said of a file that was there, doesn't cover this run's results", async (t) => {
+    const h = harness(t);
+    h.write("other.mp4", "there before");
+    for (const source of ["other.mov", "clip.mov", "clip.avi", "clip.mkv"]) h.convert(source, "bar");
+    await settle();
+    h.asked[0].answer("skip", true);
+    await settle();
+    assert.deepEqual(h.asked.map((p) => p.name), ["other.mp4", "clip.mp4"]);
+    h.asked[1].answer("skip", true);
+    await settle();
+    assert.equal(h.asked.length, 2, "said of a result, it covers the rest of them");
+    assert.equal(h.results["clip.mkv"].status, STATUS.SKIPPED);
+});
+
+test("names: a prompt waiting its turn isn't shown once its name is free", async (t) => {
+    const h = harness(t, { concurrency: 8 });
+    for (const source of ["clip.mov", "foo.mov", "clip.avi", "foo.avi"]) h.convert(source, "bar");
+    await settle();
+    h.children.get("foo.mov").end(1);
+    await settle();
+    h.asked[0].answer("unique");
+    await settle();
+    assert.equal(h.asked.length, 1);
+    h.children.get("foo.avi").succeed();
+    await settle();
+    assert.equal(h.read("foo.mp4"), "all of foo.avi");
+});
+
+test("names: a resolver that keeps saying write can't replace a result, or go round for good", async (t) => {
+    const h = harness(t);
+    let calls = 0;
+    h.runner.conflictResolver = async () => {
+        if (++calls > 50) throw new Error("asked without end");
+        return { action: "write" };
+    };
+    h.convert("clip.mov", "bar");
+    h.convert("clip.avi", "bar");
+    await settle();
+    for (const child of h.children.values()) child.succeed();
+    await settle();
+    assert.equal(calls, 2);
+    assert.equal(h.read("clip.mp4"), "all of clip.mov");
+    assert.equal(h.read("clip (1).mp4"), "all of clip.avi");
 });
 
 test("names: a file finished while a later one's details were read is still this run's result", async (t) => {

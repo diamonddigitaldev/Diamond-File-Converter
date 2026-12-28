@@ -56,7 +56,7 @@ class Batches {
     async run(batchId, jobId, work, kind = "conversion") {
         let batch = this.byId.get(batchId);
         if (!batch) {
-            batch = { id: batchId, jobs: new Set(), cancelled: new Set(), choice: null, kind, startedAt: performance.now() };
+            batch = { id: batchId, jobs: new Set(), cancelled: new Set(), choice: null, choiceOverResult: false, kind, startedAt: performance.now() };
             this.byId.set(batchId, batch);
         }
         batch.jobs.add(jobId);
@@ -108,26 +108,34 @@ class Batches {
      * first answer came back — so ticking "apply to all remaining" had no
      * effect on the prompts already queued behind it. Chaining means each
      * re-reads the choice after the previous one has settled.
-     * @param {() => boolean} [isResult] Is the file another job's result?
+     * @param {() => null | "file" | "result"} [look] What is there now: nothing,
+     *        a file that was there before, or another job's result.
      */
-    resolveConflict(job, candidatePath, isDirectory, isResult = () => false) {
-        const mine = this.promptChain.then(() => this._prompt(job, candidatePath, isDirectory, isResult));
+    resolveConflict(job, candidatePath, isDirectory, look = () => "file") {
+        const mine = this.promptChain.then(() => this._prompt(job, candidatePath, isDirectory, look));
         this.promptChain = mine.then(() => {}, () => {});
         return mine;
     }
 
-    async _prompt(job, candidatePath, isDirectory, isResult) {
+    async _prompt(job, candidatePath, isDirectory, look) {
         // Cancel All marks every job of the batch, so a prompt chained behind
         // the one it was answered on is never shown. Six colliding files once
         // meant six presses of a button labelled All.
         if (this.isCancelled(job.id)) return { action: "cancel" };
 
         const batch = this.byJob.get(job.id);
+        const there = look();
+        // The job writing it failed while this waited its turn: nothing to ask.
+        if (there === null) return { action: "write" };
+
         // "Overwrite, for all" is about the files that were there. Two files of
         // one run with the same output name would lose the first one's result
-        // to it, so that's asked about each time.
-        const askedOverResult = isResult();
-        if (batch?.choice && !(batch.choice === "overwrite" && askedOverResult)) return applyConflictChoice(batch.choice);
+        // to it, so that's asked about each time. "Skip, for all" covers a
+        // result only if it was said of one.
+        const askedOverResult = there === "result";
+        const covered = !askedOverResult || batch?.choice === "unique"
+            || (batch?.choice === "skip" && batch.choiceOverResult);
+        if (batch?.choice && covered) return applyConflictChoice(batch.choice);
 
         const { choice, all } = await this.ask(candidatePath, isDirectory);
 
@@ -136,7 +144,10 @@ class Batches {
             for (const jobId of [...(batch?.jobs ?? [])]) this.cancelJob(jobId);
             return { action: "cancel" };
         }
-        if (all && batch) batch.choice = choice;
+        if (all && batch) {
+            batch.choice = choice;
+            batch.choiceOverResult = askedOverResult;
+        }
         // Cancelled while the prompt was open: the answer comes too late.
         if (this.isCancelled(job.id)) return { action: "cancel" };
         return { ...applyConflictChoice(choice), askedOverResult };

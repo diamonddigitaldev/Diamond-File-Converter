@@ -28,12 +28,13 @@ class JobRunner extends EventEmitter {
      * @param {object} options
      * @param {string} options.ffmpegPath
      * @param {number} [options.concurrency]
-     * @param {(job, candidatePath, isResult: () => boolean) => Promise<{action: string, askedOverResult?: boolean}>} [options.conflictResolver]
+     * @param {(job, candidatePath, look: () => null | "file" | "result") => Promise<{action: string, askedOverResult?: boolean}>} [options.conflictResolver]
      *        Called when a job's output already exists and its policy is "ask",
-     *        or when it's another job's result (_isResult), which isResult()
-     *        tells. Must resolve to { action }: "write" (over it), "unique",
-     *        "skip" or "cancel". askedOverResult: the person said to write over
-     *        it while isResult() was true. Without that it's called again.
+     *        or when it's another job's result (_isResult). look() says what is
+     *        there now, or null once the name is free. Must resolve to
+     *        { action }: "write" (over it), "unique", "skip" or "cancel".
+     *        askedOverResult: the person was asked while it was a result.
+     *        Without that, "write" over a result is asked again.
      * @param {typeof spawn} [options.spawn] Seam for tests, so the pool can be
      *        driven without starting ffmpeg. Injected the same way ffmpegPath
      *        and conflictResolver are.
@@ -177,9 +178,10 @@ class JobRunner extends EventEmitter {
             return;
         }
 
-        // The Overwrite setting is about files that were there before. Another
-        // job's result is never replaced without asking.
-        if (resolved.action === "write" && this._isResult(resolved.outputPath, job)) {
+        // The Overwrite and Skip settings are about files that were there before.
+        // Another job's result is never replaced without asking, and nor is a
+        // file passed over for one, which may yet fail and leave neither.
+        if (resolved.action !== "ask" && this._isResult(resolved.outputPath, job)) {
             resolved = { ...resolved, action: "ask" };
         }
 
@@ -201,16 +203,20 @@ class JobRunner extends EventEmitter {
                 // still looking at the first dialog — which is what discarded
                 // "apply to all remaining files" half way through a batch.
                 this.reserved.add(job.id);
-                const isResult = () => this._isResult(resolved.outputPath, job);
+                const { outputPath: candidate } = resolved;
+                const look = () => (this._isResult(candidate, job) ? "result" : fs.existsSync(candidate) ? "file" : null);
+                const ask = () => this.conflictResolver(job, candidate, look);
+                const isStale = (answer) => answer?.action === "write" && !answer.askedOverResult && look() === "result";
                 let answer;
                 try {
                     // "Overwrite" may have been said of the file that was there
                     // before, and another job have taken its place since: then
-                    // it's asked again. Nothing awaits between this check and
-                    // the claim below, so no other job can come in between.
-                    do {
-                        answer = await this.conflictResolver(job, resolved.outputPath, isResult);
-                    } while (!this._cancelledAll && answer?.action === "write" && !answer.askedOverResult && isResult());
+                    // it's asked again, once, and after that takes a free name.
+                    // Nothing awaits between the last check and the claim below,
+                    // so no other job can come in between.
+                    answer = await ask();
+                    if (isStale(answer) && !this._cancelledAll) answer = await ask();
+                    if (isStale(answer)) answer = { action: "unique" };
                 } finally {
                     this.reserved.delete(job.id);
                 }

@@ -189,8 +189,8 @@ const batches = new Batches({
  * to answer once for the whole batch, converting fifty files into a folder
  * that already has them would mean fifty prompts.
  */
-function resolveConflict(job, candidatePath, isResult) {
-    return batches.resolveConflict(job, candidatePath, formats.producesDirectory(job.mode), isResult);
+function resolveConflict(job, candidatePath, look) {
+    return batches.resolveConflict(job, candidatePath, formats.producesDirectory(job.mode), look);
 }
 
 // The prompts the page has been asked and hasn't answered: id -> resolve.
