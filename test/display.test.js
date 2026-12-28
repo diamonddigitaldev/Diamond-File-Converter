@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 
 const fs = require("fs");
 const path = require("path");
+const vm = require("vm");
 
 const d = require("../src/core/display");
 const { STATUS } = require("../src/core/job");
@@ -776,15 +777,64 @@ test("convert: the bar's words describe the run while it runs, and every card on
     assert.equal(d.barSummary(jobs, run, false), "2 Files Converted · 1 Failed");
 });
 
-test("convert: the run keeps its jobs when their cards are removed, and is forgotten when the list changes at rest", () => {
-    const renderer = stripSource(fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8"));
-    const body = (name) => renderer.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))[0];
-    // As ids looked up in the cards, removing two that were converting left "Converting 0 files…".
-    assert.match(body("startConversion"), /lastRun = runnable;/);
-    assert.ok(!/jobs\.filter\(j => lastRun/.test(renderer));
-    assert.equal(renderer.match(/const job = findJob\(jobId\);/g)?.length, 2, "progress and status reach a removed card's job");
-    // Kept, it held the bar at 100% with new cards waiting.
-    for (const name of ["addFiles", "removeJobs"]) assert.match(body(name), /if \(!converting\) lastRun = \[\];/, name);
+/**
+ * Convert's own functions from renderer.js, run here on a list of jobs with
+ * the page left out: `bar` is what the action bar was last given, and each
+ * api.runJob() waits in `sent` until it's finished by hand.
+ */
+function convertHarness(statuses) {
+    const renderer = fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8").replace(/\r\n/g, "\n");
+    const fn = (name) => renderer.match(new RegExp(`\\n((?:async )?function ${name}\\([^]*?\\n\\})`))[1];
+    const format = require("@diamonddigitaldev/electron-kit/format");
+    const context = vm.createContext({
+        display: d, kit: { format, ui: { toast() {} } }, sent: new Map(),
+        FRAME_CONFIRM_THRESHOLD: 1000, FORMATS: { aliases: {}, conversionMap: { wav: { type: "audio" } } },
+        p: path.posix, statuses,
+    });
+    vm.runInContext(`
+        let jobs = statuses.map((status, i) => ({ id: String(i), filePath: i + ".wav", targetExt: "mp3", status, progress: 0 }));
+        let selection = new Set(), converting = false, inFlight = new Set(), lastRun = [], bar = null, made = 0;
+        const actionBar = { update: (state) => { bar = state; } };
+        const api = { runJob: ({ id }) => new Promise((done) => sent.set(id, () => done({ status: "done" }))) };
+        const orderedIds = () => jobs.map((j) => j.id);
+        const samePath = (a, b) => a === b, generateId = () => "new" + made++;
+        const frameCountOf = () => 0, withMirrorRoot = () => ({});
+        const probeNewJobs = () => {}, lockBulkControls = () => {}, announce = () => {};
+        const updateCard = () => renderActionBar(), render = () => renderActionBar();
+        ${["addFiles", "removeJobs", "renderActionBar", "startConversion", "applyResult"].map(fn).join("\n")}
+    `, context);
+    return {
+        do: (code) => vm.runInContext(code, context),
+        bar: () => vm.runInContext("bar", context),
+        finish: async (...ids) => { for (const id of ids) context.sent.get(id)(); await new Promise(setImmediate); },
+    };
+}
+
+test("convert: cards removed while they convert are still counted, and the bar isn't left full of them", async () => {
+    // Looked up in the cards still listed, a run of removed ones read "Converting 0 files…".
+    const h = convertHarness(["pending", "pending", "pending"]);
+    h.do(`selection = new Set(["0", "1"]); startConversion(); lastRun[0].status = "running"; removeJobs(["0", "1"]);`);
+    assert.equal(h.bar().summary, "Converting 2 files…");
+    assert.equal(h.bar().detail, "1 running");
+    await h.finish("0", "1");
+    assert.equal(h.bar().running, false);
+    assert.equal(h.bar().summary, "1 file queued");
+    assert.equal(h.bar().percent, 0, "the card left hasn't converted");
+});
+
+test("convert: a run of the selection ends full, until files are added, during it or after", async () => {
+    const after = convertHarness(["pending", "pending", "pending"]);
+    after.do(`selection = new Set(["0"]); startConversion();`);
+    await after.finish("0");
+    assert.equal(after.bar().percent, 100);
+    after.do(`addFiles(["new.wav"])`);
+    assert.equal(after.bar().percent, 25);
+
+    const during = convertHarness(["pending", "pending"]);
+    during.do(`startConversion(); addFiles(["a.wav", "b.wav"]);`);
+    assert.equal(during.bar().summary, "Converting 2 files…");
+    await during.finish("0", "1");
+    assert.equal(during.bar().percent, 50);
 });
 
 test("convert: the renderer runs, enables and labels Convert from the same scope", () => {

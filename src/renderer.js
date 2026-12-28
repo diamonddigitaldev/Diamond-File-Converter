@@ -26,7 +26,8 @@ let inFlight = new Set();
 // The jobs the last Convert sent, kept after they're back, so the bar's
 // progress and count describe that run and not cards it left alone. The jobs
 // themselves, not their ids: removing a card doesn't stop its conversion, and
-// the bar still counts it. Forgotten once cards are added or removed at rest.
+// the bar still counts it. Forgotten once cards are added or removed,
+// or when the run ends if that happened during it.
 let lastRun = [];
 
 /** Are this card's format and options fixed: in the run, or converted until Convert Again? */
@@ -1558,6 +1559,7 @@ async function startConversion() {
     converting = true;
     inFlight = new Set(runnable.map(j => j.id));
     lastRun = runnable;
+    const listed = orderedIds().join();
     for (const job of runnable) {
         job.status = "pending";
         job.progress = 0;
@@ -1581,6 +1583,8 @@ async function startConversion() {
         }));
     } finally {
         converting = false;
+        // Cards came or went while it ran: the run no longer describes the list.
+        if (orderedIds().join() !== listed) lastRun = [];
         render();
     }
     announce(results);
