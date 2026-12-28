@@ -93,16 +93,16 @@ class JobRunner extends EventEmitter {
      * Cancel one job, whether it is running or still queued.
      *
      * A job parked on a conflict prompt is in neither map, so this returns
-     * false and does nothing for it. That is a known gap rather than an
-     * oversight: the prompt is an OS-modal dialog this process cannot dismiss,
-     * so there is nothing to cancel until the user answers it. cancelAll
-     * handles the batch case by re-checking after the answer arrives.
+     * false and does nothing for it. Its resolver answers for it: main's
+     * (core/batches.js) says "cancel" for a job cancelled meanwhile.
      */
     cancel(jobId) {
         const entry = this.active.get(jobId);
         if (entry) {
             entry.cancelled = true;
-            try { entry.child.kill(); } catch (_) { /* already gone */ }
+            // Outright: asked politely on Linux, ffmpeg finishes encoding what it
+            // holds first, for a file that's then deleted. Windows always kills.
+            try { entry.child.kill("SIGKILL"); } catch (_) { /* already gone */ }
             return true;
         }
 

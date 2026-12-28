@@ -3034,3 +3034,73 @@ What changes in the app:
 - [ ] F12 and Ctrl+Shift+I do nothing, and the Menu has no Toggle Developer
       Tools.
 - [ ] Convert a file and join two clips. Both work as before.
+
+## Each card converts on its own (2026-12-28)
+
+What changes in the app:
+
+- **Every card has its own button:** Convert while it's Ready, Cancel while
+  it's queued or converting, Retry if it failed, was cancelled or was skipped.
+- **The card's words changed:** "Converted" for "Done", "Converting 42%",
+  "Queued.", and "Failed: …" before a reason.
+- **The bar stays while files convert,** even with every card removed.
+- **The bulk bar no longer breaks its words over two lines.** Where there isn't
+  room, its buttons wrap onto a line of their own.
+- **On Linux, Cancel stops at once.** FFmpeg used to finish what it had in hand.
+
+> **Status: not yet run by hand.** Driven in the running app on 2026-12-28,
+> under Linux with no screen: one card converted, another cancelled while
+> queued, the bar's Convert beside a card's own, Retry, every card removed
+> during a run, and the bulk bar at 880x600 and at 200% text.
+
+### One card
+
+- [ ] Add three files. Each card's **Convert** is greyed out until it has a
+      format.
+- [ ] Choose a format for all. Press **Convert** on the second card. Only that
+      file converts, and only its output is written.
+- [ ] While it converts, the card says **Converting** with a percentage and
+      offers **Cancel**. The bar says **Converting 1 file…**.
+- [ ] It ends at **Converted**, with **Show in Folder** and **Convert Again**.
+- [ ] **Convert Again** sends it back to Ready, with its **Convert** button.
+- [ ] Press **Convert** on a long video, then **Cancel** on its card. It says
+      **Cancelled**, and no part-written file is left behind.
+- [ ] Press **Retry**. The card is Ready again and nothing starts until you
+      press **Convert**.
+- [ ] Convert a file that can't be read, such as a text file renamed to .mp4.
+      It says **Failed:** and why, and offers **Retry**.
+- [ ] With the keyboard: Tab to a card's **Convert** and press Enter. The focus
+      is on its **Cancel**; Enter cancels it.
+
+### Cards and the bar together
+
+- [ ] Press **Convert** on one long video's card after another until one says
+      **Queued.** (how many run at once depends on the processor). Cancel the
+      queued one: the others carry on.
+- [ ] While a card converts, the bar still says **Convert**. Press it. The rest
+      convert too, the one under way isn't started again, and each output is
+      written once.
+- [ ] Select the converting card and a Ready one. The bar says **Convert 1
+      Selected**.
+- [ ] While the bar's run is on, its button is **Cancel**, and it stops
+      everything, the card started on its own included.
+- [ ] Remove every card while files convert. The bar stays, with **Cancel**,
+      and goes once they've ended. Do it again and press Cancel: they stop.
+
+### File Already Exists
+
+- [ ] With **If it already exists** left at asking, convert two files whose
+      outputs exist with the bar, and apply **Overwrite** to all. Before they end,
+      convert a third such file from its card. It asks again.
+- [ ] Start a long conversion from its card, then convert a file whose output
+      exists from another card. Press **Cancel All**, or Escape. Only that file
+      is cancelled.
+
+### The bulk bar
+
+- [ ] Shrink the window as far as it goes and select two cards. **2 selected**,
+      **Convert selected to** and **Bulk Edit** are each on one line, and the
+      bar is one line high.
+- [ ] Select files with no format in common. The note fits, and the buttons go
+      onto a line of their own if they need to.
+- [ ] Look at the cards and both bars in light and dark themes.
