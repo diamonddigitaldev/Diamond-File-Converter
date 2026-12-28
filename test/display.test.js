@@ -989,17 +989,16 @@ test("convert: a file removed while it converts and added again gets its card ba
     assert.equal(h.do("jobs.at(-1).id"), "new2");
 });
 
-test("convert: a card that comes back has what was read while it was gone, and the folder it came from", async () => {
+test("convert: a card that comes back is as it was, with what was read while it was gone", async () => {
     const h = convertHarness(["pending"]);
-    h.do("jobs[0].meta = null; probeNewJobs();");
+    h.do(`jobs[0].meta = null; jobs[0].mirrorRoot = "/music"; probeNewJobs();`);
     h.press("0", "Convert");
     h.do(`removeJobs(["0"]);`);
     await h.probed("0.wav", { ok: true, durationSec: 4 });
-    h.do(`addFiles(["0.wav"], "/music");`);
+    // Added on its own, a file comes with its own folder as the root.
+    h.do(`addFiles(["0.wav"], "/music/2023");`);
     assert.equal(h.do("jobs[0].meta.durationSec"), 4, "it read \"Reading…\" for good");
-    assert.equal(h.do("jobs[0].mirrorRoot"), "/music");
-    h.do(`removeJobs(["0"]); addFiles(["0.wav"]);`);
-    assert.equal(h.do("jobs[0].mirrorRoot"), "/music", "added on its own, it keeps the folder it had");
+    assert.equal(h.do("jobs[0].mirrorRoot"), "/music", "mirrored from the narrower folder, it would land flat");
 });
 
 test("convert: a file that couldn't be sent has failed, and isn't left converting", async () => {

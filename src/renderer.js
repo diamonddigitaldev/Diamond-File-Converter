@@ -90,13 +90,7 @@ function addFiles(filePaths, mirrorRoot = null) {
         // Removed while it converted, and still converting: its card comes back
         // as it was. A new one could be converted onto the same output meanwhile.
         const underWay = lastRun.find(j => inFlight.has(j.id) && samePath(j.filePath, filePath));
-        if (underWay) {
-            // From a folder this time: mirrored from it when it next converts.
-            if (mirrorRoot) underWay.mirrorRoot = mirrorRoot;
-            jobs.push(underWay);
-            added++;
-            continue;
-        }
+        if (underWay) { jobs.push(underWay); added++; continue; }
 
         jobs.push({
             id: generateId(),
