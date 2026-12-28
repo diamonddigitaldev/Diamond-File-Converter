@@ -276,6 +276,29 @@ test("a mostly still recording ends where the trim does", { skip }, async () => 
     }
 });
 
+test("a mostly still recording cut while it moves ends there too", { skip }, async () => {
+    const source = await clip("sparse.mp4");
+    const trim = { start: 0.08, end: 0.48 };
+    const lengths = [];
+    for (const targetExt of ["mp4", "gif"]) {
+        const job = createJob({ inputPath: source.inputPath, targetExt, trim, video: { fps: 10 } });
+        job.inputMeta = { duration: source.duration, video: { fps: source.fps, tickRate: 25 } };
+        await readKeptEnds(ffmpeg, job);
+        lengths.push([targetExt, 0.4, buildArgs(job, { outputPath: path.join(dir, `moves-${exports_++}.${targetExt}`), progress: false })]);
+    }
+    const part = { ...source, trim, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
+    const even = { ...(await clip("even.mp4")), trim: { start: null, end: null }, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
+    const job = { join: { strategy: "filter", clips: [part, even], output: { ext: "mp4", video: {} } } };
+    await readKeptEnds(ffmpeg, job);
+    lengths.push(["join", 4, buildJoinArgs(job.join, { outputPath: path.join(dir, `moves-${exports_++}.mp4`), progress: false })]);
+    for (const [label, wanted, args] of lengths) {
+        const { status, stderr } = await runToEnd(args);
+        assert.equal(status, 0, stderr.slice(-400));
+        const length = await lengthOf(args.at(-1));
+        assert.ok(Math.abs(length - wanted) < 0.15, `${label}: ${length}s, not ${wanted}s`);
+    }
+});
+
 test("a trim shorter than one frame of the new rate keeps both its ends", { skip }, async () => {
     const file = await exported(await clip("even.mp4"), { start: 0.429, end: 0.909 }, { targetExt: "mp4", video: { fps: 1 } });
     assert.deepEqual(file, [11, 22]);

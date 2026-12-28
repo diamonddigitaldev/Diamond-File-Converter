@@ -225,7 +225,12 @@ async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps }) {
     const ending = last.frames[last.index];
     const cut = trim.end != null ? trim.end - start - from(last) : Infinity;
     const held = last.closes && last.index === last.frames.length - 1 ? Math.min(cut, ending.length) : cut;
-    return { first: from(first), last: from(last), until: from(last) + Math.max(1 / fps, held) };
+    // A cut can fall right behind a frame, which still has its ordinary length.
+    // The average rate alone can't say what that is: over a second, for a
+    // recording that is mostly still.
+    const before = last.frames[last.index - 1];
+    const ordinary = Math.min(1 / fps, ending.length || Infinity, before ? ending.time - before.time : Infinity);
+    return { first: from(first), last: from(last), until: from(last) + Math.max(ordinary, held) };
 }
 
 /**
