@@ -971,6 +971,22 @@ test("convert: removing every card leaves the bar and its Cancel until the files
     }
 });
 
+test("convert: a file removed while it converts and added again gets its card back, not a second run", async () => {
+    const h = convertHarness(["pending", "pending"]);
+    h.press("0", "Convert");
+    h.do(`removeJobs(["0"]); addFiles(["0.wav"]);`);
+    assert.deepEqual(h.do("jobs.map(j => j.id).join()"), "1,0", "a new card could be converted onto the same output");
+    assert.deepEqual(h.buttons("0"), ["Cancel"]);
+    h.do("startConversion();");
+    assert.deepEqual(h.calls.sent.map((s) => s.id), ["0", "1"]);
+    await h.finish("0", "1");
+    assert.deepEqual(h.buttons("0"), ["Convert Again"]);
+
+    // Once it's over, the file is added as new.
+    h.do(`removeJobs(["0"]); addFiles(["0.wav"]);`);
+    assert.equal(h.do("jobs.at(-1).id"), "new2");
+});
+
 test("convert: a file that couldn't be sent has failed, and isn't left converting", async () => {
     const h = convertHarness(["pending", "pending"]);
     h.do("startConversion();");

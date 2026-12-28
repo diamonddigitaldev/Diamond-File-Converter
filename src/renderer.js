@@ -87,6 +87,11 @@ function addFiles(filePaths, mirrorRoot = null) {
         if (!entry) { rejected.push({ path: filePath, reason: "unsupported" }); continue; }
         if (jobs.some(j => samePath(j.filePath, filePath))) { duplicates++; continue; }
 
+        // Removed while it converted, and still converting: its card comes back
+        // as it was. A new one could be converted onto the same output meanwhile.
+        const underWay = lastRun.find(j => inFlight.has(j.id) && samePath(j.filePath, filePath));
+        if (underWay) { jobs.push(underWay); added++; continue; }
+
         jobs.push({
             id: generateId(),
             filePath,

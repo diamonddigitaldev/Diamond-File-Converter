@@ -3086,6 +3086,8 @@ What changes in the app:
       everything, the card started on its own included.
 - [ ] Remove every card while files convert. The bar stays, with **Cancel**,
       and goes once they've ended. Do it again and press Cancel: they stop.
+- [ ] Remove a card while it converts and add the same file again. Its card
+      comes back, still converting, with **Cancel**.
 
 ### File Already Exists
 
