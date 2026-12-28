@@ -269,7 +269,7 @@
         return count > 0 ? `Convert ${count} Selected` : "Convert Selected";
     }
 
-    /** "3 files converted, 1 failed, 2 skipped" — the post-run summary, in the kit's words. Skipped is told from cancelled. */
+    /** "3 Files Converted · 1 Failed · 2 Skipped", the post-run summary, in the kit's words. Skipped is told from cancelled. */
     function summarise(jobs) {
         const tally = (status) => jobs.filter(j => j.status === status).length;
         return format.summarise({
@@ -278,6 +278,21 @@
             skipped: tally(STATUS.SKIPPED),
             cancelled: tally(STATUS.CANCELLED),
         }, { one: "file", done: "converted" });
+    }
+
+    /**
+     * The action bar's first line. While converting it describes the run (the
+     * cards Convert sent): cards an earlier run finished aren't part of it, and
+     * counting them opened a second run with the first one's outcome. At rest
+     * it describes every card.
+     */
+    function barSummary(jobs, run, converting) {
+        const shown = converting ? run : jobs;
+        const settled = shown.some(j => j.status !== STATUS.PENDING && j.status !== STATUS.RUNNING);
+        if (settled) return summarise(shown);
+        return converting
+            ? `Converting ${format.countOf(run.length, "file")}…`
+            : `${format.countOf(jobs.length, "file")} queued`;
     }
 
     /** Aggregate percent across a set of jobs, for the overall progress bar. */
@@ -856,6 +871,7 @@
         runScope,
         runLabel,
         summarise,
+        barSummary,
         overallProgress,
         iconForKind,
         resolveSelection,

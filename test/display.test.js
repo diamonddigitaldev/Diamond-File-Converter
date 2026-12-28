@@ -188,10 +188,10 @@ test("display: summary counts every outcome", () => {
         { status: STATUS.ERROR },
         { status: STATUS.CANCELLED }, { status: STATUS.SKIPPED },
     ];
-    assert.equal(d.summarise(jobs), "2 files converted, 1 failed, 1 skipped, 1 cancelled");
+    assert.equal(d.summarise(jobs), "2 Files Converted · 1 Failed · 1 Skipped · 1 Cancelled");
     // Skipping every file (Apply to All Remaining with Skip) isn't cancelling.
-    assert.equal(d.summarise(Array(5).fill({ status: STATUS.SKIPPED })), "5 files skipped");
-    assert.equal(d.summarise([{ status: STATUS.DONE }]), "1 file converted");
+    assert.equal(d.summarise(Array(5).fill({ status: STATUS.SKIPPED })), "5 Files Skipped");
+    assert.equal(d.summarise([{ status: STATUS.DONE }]), "1 File Converted");
     assert.equal(d.summarise([]), "Nothing converted");
 });
 
@@ -379,8 +379,8 @@ test("a single extracted frame is '1 frame', not '1 frames'", () => {
 });
 
 test("summary agrees at one", () => {
-    assert.equal(d.summarise([{ status: STATUS.DONE }]), "1 file converted");
-    assert.equal(d.summarise([{ status: STATUS.DONE }, { status: STATUS.DONE }]), "2 files converted");
+    assert.equal(d.summarise([{ status: STATUS.DONE }]), "1 File Converted");
+    assert.equal(d.summarise([{ status: STATUS.DONE }, { status: STATUS.DONE }]), "2 Files Converted");
 });
 
 /** Drop comments so an example in a doc block is not read as real code. */
@@ -761,6 +761,21 @@ test("convert: the count is what it will run, never a converted card or one with
     assert.equal(d.runLabel(RUN_JOBS, nothing), "Convert Selected", "no number when none of them can run");
 });
 
+test("convert: the bar's words describe the run while it runs, and every card once it's over", () => {
+    const [done, first, second, left] = [STATUS.DONE, STATUS.PENDING, STATUS.PENDING, STATUS.PENDING]
+        .map((status, i) => ({ id: String(i), targetExt: "mp4", status }));
+    const jobs = [done, first, second, left];
+    const run = [first, second];
+    assert.equal(d.barSummary([first, left], [], false), "2 files queued");
+    assert.equal(d.barSummary(jobs, run, true), "Converting 2 files…", "a card an earlier run converted isn't this run's");
+    first.status = STATUS.RUNNING;
+    assert.equal(d.barSummary(jobs, run, true), "Converting 2 files…");
+    first.status = STATUS.DONE;
+    second.status = STATUS.ERROR;
+    assert.equal(d.barSummary(jobs, run, true), "1 File Converted · 1 Failed");
+    assert.equal(d.barSummary(jobs, run, false), "2 Files Converted · 1 Failed");
+});
+
 test("convert: the renderer runs, enables and labels Convert from the same scope", () => {
     const renderer = stripSource(fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8"));
     const start = renderer.slice(renderer.indexOf("async function startConversion()"));
@@ -768,6 +783,7 @@ test("convert: the renderer runs, enables and labels Convert from the same scope
         "Convert runs the selection's cards, or every card with none selected");
     assert.match(renderer, /canRun: display\.runScope\(jobs, selection\)\.length > 0,/);
     assert.match(renderer, /runLabel: display\.runLabel\(jobs, selection\),/);
+    assert.match(renderer, /const summary = display\.barSummary\(jobs, run, converting\);/);
     const selectionRender = renderer.slice(renderer.indexOf("function renderSelection()"), renderer.indexOf("function lockBulkControls()"));
     assert.match(selectionRender, /renderActionBar\(\);/, "the label follows every change of selection");
 });

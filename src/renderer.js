@@ -715,10 +715,7 @@ function renderActionBar() {
     // "1 file queued" — describing files that had just been converted as still
     // waiting. And while a run was under way with nothing finished yet, the
     // summary read "Nothing converted", which is true but reads like a failure.
-    let summary;
-    if (settled > 0) summary = display.summarise(jobs);
-    else if (converting) summary = `Converting ${kit.format.countOf(run.length, "file")}…`;
-    else summary = `${kit.format.countOf(total, "file")} queued`;
+    const summary = display.barSummary(jobs, run, converting);
 
     let detail;
     if (converting) detail = `${running} running`;

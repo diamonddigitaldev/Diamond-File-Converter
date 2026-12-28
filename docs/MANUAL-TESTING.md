@@ -2964,9 +2964,7 @@ Will asked for this alongside the same change in Dropgate ("Upload 2 Selected"):
 - **The bar's progress and "Converting N files…" describe the run,** not every
   card in the list, so converting two of four ends at 100%.
 
-> **Status: not yet run by hand.** Needs the electron-kit release that adds
-> the action bar's `runLabel` (electron-kit #90); until DFC is on it, the
-> button can't change its words. Driven once in the running app on 2026-12-04,
+> **Status: not yet run by hand.** Driven once in the running app on 2026-12-04,
 > with #90's change put into DFC's installed kit by hand: four WAVs to MP3,
 > two ticked, the button read Convert 1 Selected then Convert 2 Selected,
 > only those two converted and only their MP3s were written, the bar ended
@@ -2983,11 +2981,12 @@ Will asked for this alongside the same change in Dropgate ("Upload 2 Selected"):
       Ctrl+A change the count the same way.
 - [ ] Press it. Only the two selected cards convert; the other two stay
       **Ready**, and only two new files are written. The bar ends full and
-      the summary says 2 files converted.
+      the summary says 2 Files Converted.
 - [ ] With the two converted cards still selected, the button says **Convert
       Selected** and is disabled.
 - [ ] Press **Deselect**. The button says **Convert** again, and pressing it
-      converts the two left.
+      converts the two left. The bar starts at **Converting 2 files…**, not at
+      the first run's outcome.
 - [ ] Select a converted card and a card with no format: the button says
       **Convert Selected**, disabled. Add a Ready card to the selection: it
       says **Convert 1 Selected**.
@@ -2995,3 +2994,40 @@ Will asked for this alongside the same change in Dropgate ("Upload 2 Selected"):
 - [ ] The button grows and shrinks with its words without pushing anything
       off the bar, at the window's smallest size too.
 - [ ] Look at it in both light and dark themes.
+
+## electron-kit 0.1.0-beta.16 and electron-store 12 (2026-12-28)
+
+What changes in the app:
+
+- **Scrollbars keep 8px from the content,** everywhere. The app's own
+  scrollbar styles are gone, as they overrode the kit's.
+- **The summary under the grid is worded as the kit has it now:** "2 Files
+  Converted · 1 Failed".
+- **Settings > Update** shows a spinner on Check for Updates and Restart Now
+  while they work, and its cards fill the window's width.
+- **A packaged build has no Developer Tools,** betas included. F12 still opens
+  them when the app runs from its source.
+- **The Windows installer** has a welcome page, file types as a tree, a page
+  for the shortcuts and the right-click entry, and its own sidebar. The
+  uninstaller can remove settings and logs.
+- **Settings are read by electron-store 12,** from the same file.
+
+### Settings carried over
+
+- [ ] Before updating, change a few settings: collapse the rail, turn off
+      Include subfolders, pick an update channel, and resize the window.
+- [ ] Update to this version. Every one of them is as you left it.
+- [ ] Change one, close the app and open it again. The change is kept.
+
+### Scrollbars
+
+- [ ] In Convert, add enough files that the grid scrolls. The scrollbar is
+      clear of the cards.
+- [ ] The same in Join's list, in Advanced Options, and in its command preview.
+- [ ] Look at each in both light and dark themes.
+
+### The packaged app
+
+- [ ] F12 and Ctrl+Shift+I do nothing, and the Menu has no Toggle Developer
+      Tools.
+- [ ] Convert a file and join two clips. Both work as before.

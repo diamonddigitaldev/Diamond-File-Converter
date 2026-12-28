@@ -126,6 +126,24 @@ test("the app's styles leave the kit's shell alone", () => {
     assert.ok(!/(^|[\s{;])color:\s*var\(--accent\)/m.test(css), "accent text uses var(--accent-text)");
 });
 
+test("every scrollbar is the kit's, with its gap beside the content", () => {
+    // A width of DFC's own took the kit's 8px gap away, and Chromium ignores
+    // the kit's bar wherever a standard scrollbar property is set.
+    const styled = read("styles.css") + read("index.html") + read("renderer.js");
+    assert.ok(!/::-webkit-scrollbar|scrollbar-(width|color|gutter)\s*:|scrollbar(Width|Color)/.test(styled),
+        "leave scrollbars to the kit's kit.css");
+    const kitCss = fs.readFileSync(require.resolve("@diamonddigitaldev/electron-kit/css/kit.css"), "utf8");
+    assert.match(kitCss, /--scrollbar-gap:/, "a kit from before the gap leaves the bar against the content");
+});
+
+test("the installed electron-store is one the kit takes", () => {
+    const range = require("@diamonddigitaldev/electron-kit/package.json").peerDependencies["electron-store"];
+    assert.match(range, /^\^\d+\./, "the kit's range is one major");
+    const root = path.join(__dirname, "..");
+    const { version } = JSON.parse(fs.readFileSync(path.join(root, "node_modules", "electron-store", "package.json"), "utf8"));
+    assert.equal(version.split(".")[0], range.slice(1).split(".")[0], `the kit needs electron-store ${range}`);
+});
+
 test("the shared parts are the kit's: no toast, prompt, drop zone, action bar or progress bar of DFC's own", () => {
     const renderer = read("renderer.js");
     const html = read("index.html");
