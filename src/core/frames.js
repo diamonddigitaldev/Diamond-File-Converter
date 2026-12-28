@@ -50,8 +50,11 @@ function parseWindowLog(log) {
     // Kept as microseconds: it is what ffmpeg adds to a seek.
     const start = /^\s+Duration: .*?, start: (-?\d+)\.(\d{6})/m.exec(log);
     const startMicros = start ? Number(`${start[1]}${start[2]}`) : 0;
-    const ticks = [...log.matchAll(/^\[Parsed_showinfo[^\]]*\] n: *\d+ pts: *(-?\d+|NOPTS)/gm)].map(m => Number(m[1]));
-    return { clock: { num: Number(clock[1]), den: Number(clock[2]) }, startMicros, ticks };
+    const lines = [...log.matchAll(/^\[Parsed_showinfo[^\]]*\] n: *\d+ pts: *(-?\d+|NOPTS)(?:.*? duration: *(\d+))?/gm)];
+    return {
+        clock: { num: Number(clock[1]), den: Number(clock[2]) }, startMicros,
+        ticks: lines.map(m => Number(m[1])), lengths: lines.map(m => Number(m[2]) || 0),
+    };
 }
 
 /** Split a run of JPEGs. An end marker can't occur inside a picture's data, so one followed by a start is a join. */
@@ -93,7 +96,7 @@ function decodeWindow(ffmpegPath, request, deadline) {
             // A picture against another frame's time is worse than none.
             if (request.limit == null && jpegs.length !== read.ticks.length) return finish(null);
             const frames = read.ticks.slice(0, jpegs.length)
-                .map((tick, i) => ({ tick: tick + offset, jpeg: jpegs[i] }))
+                .map((tick, i) => ({ tick: tick + offset, length: read.lengths[i], jpeg: jpegs[i] }))
                 .filter(f => Number.isFinite(f.tick));
             finish({ ...read, frames });
         });
@@ -126,7 +129,7 @@ const floorMs = (seconds) => Math.max(0, Math.floor(seconds * 1000 + 1e-3) / 100
  * @param {number|null} [request.fps]     roughly how far apart its frames are
  * @param {number} [request.around]       neighbours wanted on each side
  * @returns {Promise<null | {
- *   frames: { point: number|null, time: number, jpeg: Buffer }[],
+ *   frames: { point: number|null, time: number, length: number, jpeg: Buffer }[],
  *   index: number,    // the frame kept; -1 when the trim keeps none
  *   opens: boolean,   // frames[0] is the source's first
  *   closes: boolean,  // the last of frames is the source's last
@@ -171,6 +174,7 @@ async function framesAt(ffmpegPath, request) {
             const hi = index === -1 ? 0 : Math.min(frames.length, index + around + 1);
             const shown = frames.slice(lo, hi).map((f, i) => ({
                 time: secondsOf(f.tick, read),
+                length: (f.length * read.clock.num) / read.clock.den,
                 point: which === "start" ? startPoint(frames, lo + i, read) : endPoint(frames, lo + i, read, start, closes),
                 jpeg: f.jpeg,
             }));
@@ -186,13 +190,15 @@ async function framesAt(ffmpegPath, request) {
 /**
  * Give a job the times of the frames its trims keep, where it evens frames out
  * and could otherwise lose one (ffmpeg-args.js, evenOut()): a join's trimmed
- * clips, or a trimmed conversion to another frame rate.
+ * clips, or a trimmed conversion to another frame rate. `stopped` is asked
+ * between clips whether to carry on.
  */
-async function readKeptEnds(ffmpegPath, job) {
+async function readKeptEnds(ffmpegPath, job, stopped = () => false) {
     if (job.join) {
         if (job.join.strategy !== "filter") return;
         // One clip at a time, however many there are to join.
         for (const clip of job.join.clips) {
+            if (stopped()) return;
             if (clip.hasVideo !== false) clip.trim = { ...clip.trim, kept: await keptEnds(ffmpegPath, clip) };
         }
     } else if (evensOut(job)) {
@@ -203,19 +209,23 @@ async function readKeptEnds(ffmpegPath, job) {
 }
 
 /**
- * The times of the first and last frames a trim keeps, counted from where it
- * starts. Null when nothing is trimmed, nothing is kept or the source can't be
+ * The times of the first and last frames a trim keeps and of when the last one
+ * goes, counted from where the trim starts. Null when nothing is trimmed, nothing is kept or the source can't be
  * read, or gives no frame rate to hold its last frame by.
  */
 async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps }) {
     const start = trim?.start > 0 ? trim.start : 0;
     if (!(duration > 0) || !(fps > 0) || (!start && trim?.end == null)) return null;
     const [first, last] = await Promise.all(["start", "end"].map(which => framesAt(ffmpegPath,
-        { inputPath, which, start, end: trim.end, duration, fps, width: 64, height: 64 })));
+        // A neighbour of the last one, to tell a frame held to the cut from the source's end.
+        { inputPath, which, start, end: trim.end, duration, fps, around: which === "end" ? 1 : 0, width: 64, height: 64 })));
     if (!(first?.index >= 0) || !(last?.index >= 0)) return null;
     // Frames before a start of 0:00 don't exist, so neither do negative times.
     const from = (reply) => Math.max(0, reply.frames[reply.index].time - start);
-    return { first: from(first), last: from(last), step: 1 / fps };
+    const ending = last.frames[last.index];
+    const cut = trim.end != null ? trim.end - start - from(last) : Infinity;
+    const held = last.closes && last.index === last.frames.length - 1 ? Math.min(cut, ending.length) : cut;
+    return { first: from(first), last: from(last), until: from(last) + Math.max(1 / fps, held) };
 }
 
 /**

@@ -130,6 +130,15 @@ function buildArgs(job, opts = {}) {
         if (codec && NEEDS_YUV420P.has(codec)) {
             args.push("-pix_fmt", "yuv420p");
         }
+        // The trim filter ends the picture on its last frame but not how long
+        // that one is held, and a still screen can hold a frame for minutes.
+        // Where the output's rate is constant ffmpeg repeats it, which -t stops:
+        // two frames late, as evening out can put the last one that far on.
+        // Where it isn't, the frame is written once with its length, which is cut.
+        if (span != null && hasPicture && mode === formats.MODE.TRANSCODE) {
+            args.push("-t", formatSeconds(span + 2 / (job.inputMeta?.video?.fps || DEFAULT_ASSEMBLE_FPS)));
+            args.push("-bsf:v", `setts=pts=PTS:dts=DTS:duration=min(DURATION\\,max(1\\,${formatSeconds(span)}/TB-PTS))`);
+        }
     }
 
     // -- Audio ---------------------------------------------------------------
@@ -347,9 +356,9 @@ function evensOut(job) {
  * two are put on ticks of their own, which nothing else may take, and the clip
  * is held open until the last one's tick and closed right after it.
  *
- * `trim.kept` is the times of the two, counted from the seek point, and how
- * long a frame usually lasts, as read from the source (frames.js,
- * readKeptEnds()). Without them only the first can be placed.
+ * `trim.kept` is the times of the two and of the end, counted from the seek
+ * point, as read from the source (frames.js, readKeptEnds()). Without them only
+ * the first can be placed.
  */
 function evenOut(fps, trim) {
     const { start, end, kept } = trim ?? {};
@@ -357,9 +366,9 @@ function evenOut(fps, trim) {
     if (!kept) return [`setpts='max(PTS,gt(N,0)*(round(STARTPTS*TB*${fps})+0.51)/(${fps}*TB))'`, `fps=${fps}`];
 
     const first = Math.round(kept.first * fps);
-    // One past the last tick: as many as the frames kept last for.
+    // One past the last tick: as many as the frames kept last for, held ones too.
     const several = kept.last > kept.first;
-    const stop = first + Math.max(several ? 2 : 1, Math.round((kept.last - kept.first + kept.step) * fps));
+    const stop = first + Math.max(several ? 2 : 1, Math.round((kept.until - kept.first) * fps));
     const last = several ? Math.max(first + 1, Math.min(stop - 1, Math.round(kept.last * fps))) : first;
     const at = (tick) => ((tick / fps).toFixed(6));
     const between = `clip(T,${at(first + 0.51)},${at(last + 0.4)})`;

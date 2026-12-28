@@ -2064,17 +2064,9 @@ function buildJoinTrim(clip, metaLine, toggle) {
     // The clip keeps only the ends that were moved, exactly as Advanced
     // Options reads its slider back, so an untouched clip runs whole.
     const commit = () => {
-        // The list was rebuilt under the enlarged frame, by a file added just
-        // before it opened. The panel there now takes the change instead.
-        const replaced = !panel.isConnected && frameView;
         const round = (v) => Math.round(v * 1000) / 1000;
         clip.trim.start = span.start > 0 ? round(span.start) : null;
         clip.trim.end = span.end >= duration ? null : round(span.end);
-        if (replaced) {
-            renderJoin();
-            redrawFrameView();
-            return;
-        }
         paint();
         metaLine.textContent = joinClipMetaText(clip);
         toggle.lastChild.textContent = isJoinClipTrimmed(clip) ? "Trimmed" : "Trim";
@@ -2083,19 +2075,24 @@ function buildJoinTrim(clip, metaLine, toggle) {
         renderJoinActions();
     };
 
+    // A file added just before the enlarged frame opens can rebuild the list
+    // under it. The panel there now is the one that answers.
+    const replacement = () => (joinTrims.get(clip) === trim ? null : joinTrims.get(clip));
     const trim = {
         source: () => clip,
         single: () => false,
-        span: () => span,
+        span: () => replacement()?.span() ?? span,
         spec: () => clip.trim,
         move: (handle, seconds, fine = false) => {
-            trim.set(handle, display.placeTrimHandle(handle, seconds, { ...span, step: display.trimStep(clip.meta, fine) }));
+            trim.set(handle, display.placeTrimHandle(handle, seconds, { ...trim.span(), step: display.trimStep(clip.meta, fine) }));
         },
         set: (handle, seconds) => {
+            if (replacement()) return replacement().set(handle, seconds);
             span[handle] = seconds;
             commit();
         },
     };
+    joinTrims.set(clip, trim);
     wireTrimPanel(panel, slider, thumbs, trim);
 
     for (const [which, { input }] of [["start", startField], ["end", endField]]) {
@@ -2134,6 +2131,8 @@ function iconButton(icon, title, onClick, disabled = false) {
 function isJoinClipTrimmed(clip) {
     return clip.trim.start != null || clip.trim.end != null;
 }
+
+const joinTrims = new WeakMap();   // the open trim of each clip, as frame-view.js uses it
 
 /** How the clips as they stand would be joined. */
 function joinPlan(metas) {

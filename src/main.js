@@ -255,6 +255,20 @@ function runJobToCompletion(job) {
 // page only: a window of the app navigated anywhere else still has the
 // preload's bridge, and is refused before the handler runs.
 
+let reading = Promise.resolve();
+
+/**
+ * Read the frames a job's trims keep. One job at a time: every card of a batch
+ * is submitted at once, ahead of the runner's limit on how many run together.
+ */
+function readKeptEndsInTurn(job) {
+    if (!job.join && !evensOut(job)) return null;
+    const stopped = () => batches.isCancelled(job.id);
+    const mine = reading.then(() => (stopped() ? null : readKeptEnds(getFfmpegPath(), job, stopped)));
+    reading = mine.catch(() => {});
+    return mine;
+}
+
 async function runSubmittedJob(spec) {
     const settings = appSettings();
 
@@ -294,7 +308,7 @@ async function runSubmittedJob(spec) {
         return { jobId: job.id, status: STATUS.ERROR, error: validation.errors[0] };
     }
 
-    await readKeptEnds(getFfmpegPath(), job);
+    await readKeptEndsInTurn(job);
 
     // Cancelled while its details were being read: the runner never had it.
     if (batches.isCancelled(job.id)) return { jobId: job.id, status: STATUS.CANCELLED };
@@ -330,7 +344,7 @@ async function runSubmittedJoin(spec) {
         return { jobId: job.id, status: STATUS.ERROR, error: validation.errors[0] };
     }
 
-    await readKeptEnds(getFfmpegPath(), job);
+    await readKeptEndsInTurn(job);
     if (batches.isCancelled(job.id)) return { jobId: job.id, status: STATUS.CANCELLED };
 
     const result = await runJobToCompletion(job);
