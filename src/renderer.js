@@ -320,7 +320,7 @@ const findJob = (id) => jobs.find(j => j.id === id) ?? lastRun.find(j => j.id ==
 // Enough images that writing them without asking would be a nasty surprise.
 const FRAME_CONFIRM_THRESHOLD = 1000;
 
-/** "about 18,000 images", for a card whose conversion writes a pile of them. */
+/** "About 18,000 Images", for a card whose conversion writes a pile of them. */
 function describeJobOutput(job) {
     if (!job.targetExt) return null;
     const mode = display.effectiveMode(job, TARGETS, DESCRIPTORS);
@@ -1070,11 +1070,11 @@ function renderKept() {
         frameEl("span", "", { textContent: `covering ${time}` }),
         ...(images ? [frameEl("span", "dot", { textContent: " · " }), frameEl("span", "", { textContent: images })] : []),
     ];
-    kept.replaceChildren(...line(span, display.describeOutput("frames", readTrim(), meta)));
+    kept.replaceChildren(...line(span, display.describeKeptImages(readTrim(), meta)));
     // One line or two is settled by the longest text this file can give, so it
     // never changes during a drag.
     const longest = `${display.formatTimecode(Math.floor(trimState.duration)) ?? "0:00"}.000`;
-    $("jm-trim-kept-ruler").replaceChildren(...line(longest, display.describeOutput("frames", null, meta)));
+    $("jm-trim-kept-ruler").replaceChildren(...line(longest, display.describeKeptImages(null, meta)));
     fitKept();
 }
 

@@ -559,9 +559,11 @@ test("dialog: extracting audio only copies when the stream already fits", () => 
 
 test("display: a frame count says roughly what you are about to get", () => {
     const meta = { ok: true, duration: 600, video: { fps: 30 } };
-    assert.equal(d.describeOutput("frames", null, meta), "about 18,000 images");
-    assert.equal(d.describeOutput("frames", { start: 10, end: 15 }, meta), "about 150 images");
-    assert.equal(d.describeOutput("thumbnail", null, meta), "1 image");
+    assert.equal(d.describeOutput("frames", null, meta), "About 18,000 Images");
+    assert.equal(d.describeOutput("frames", { start: 10, end: 15 }, meta), "About 150 Images");
+    assert.equal(d.describeOutput("thumbnail", null, meta), "1 Image");
+    // Over the trim's slider the count is part of a sentence.
+    assert.equal(d.describeKeptImages({ start: 10, end: 15 }, meta), "about 150 images");
 
     // Nothing to say about conversions that do not make images.
     assert.equal(d.describeOutput("transcode", null, meta), null);
@@ -597,14 +599,19 @@ test("dialog: settings summary describes only what was changed", () => {
         d.summariseSettings({ video: { codec: "libx264", crf: 20, width: 1280, height: 720 } }),
         "H.264 · CRF 20 · 1280×720"
     );
-    assert.equal(d.summariseSettings({ video: { mode: "copy" } }), "copy video");
-    assert.equal(d.summariseSettings({ audio: { mode: "drop" } }), "no audio");
-    assert.equal(d.summariseSettings({ audio: { codec: "aac", bitrate: 192, channels: 1 } }), "AAC · 192k · mono");
-    assert.equal(d.summariseSettings({ image: { quality: 3 } }), "q3");
-    assert.equal(d.summariseSettings({ trim: { start: 5, end: 65 } }), "trim 0:05–1:05");
-    assert.equal(d.summariseSettings({ trim: { start: 5 } }), "trim 0:05–end");
-    assert.equal(d.summariseSettings({ trim: { start: 4, end: 8.4 } }), "trim 0:04–0:08.40", "exactly, not to the second");
-    assert.equal(d.summariseSettings({ output: { nameTemplate: "{name}-web" } }), "renamed");
+    assert.equal(d.summariseSettings({ video: { mode: "copy" } }), "Copy Video");
+    assert.equal(d.summariseSettings({ audio: { mode: "drop" } }), "No Audio");
+    assert.equal(d.summariseSettings({ video: { mode: "drop" }, audio: { mode: "copy" } }), "No Video · Copy Audio");
+    // Units and names keep their own spelling.
+    assert.equal(d.summariseSettings({ video: { preset: "medium", height: 720, fps: 30 } }), "Medium · auto×720 · 30 fps");
+    assert.equal(d.summariseSettings({ output: { routing: "mirror" } }), "Mirrored");
+    assert.equal(d.summariseSettings({ output: { routing: "custom" } }), "Custom Folder");
+    assert.equal(d.summariseSettings({ audio: { codec: "aac", bitrate: 192, channels: 1 } }), "AAC · 192k · Mono");
+    assert.equal(d.summariseSettings({ image: { quality: 3 } }), "Q3");
+    assert.equal(d.summariseSettings({ trim: { start: 5, end: 65 } }), "Trim 0:05–1:05");
+    assert.equal(d.summariseSettings({ trim: { start: 5 } }), "Trim 0:05–End");
+    assert.equal(d.summariseSettings({ trim: { start: 4, end: 8.4 } }), "Trim 0:04–0:08.40", "exactly, not to the second");
+    assert.equal(d.summariseSettings({ output: { nameTemplate: "{name}-web" } }), "Renamed");
     assert.equal(d.summariseSettings({ output: { nameTemplate: "{name}" } }), null, "the default is not a change");
 });
 
@@ -613,9 +620,9 @@ test("dialog: settings summary describes only what was changed", () => {
 // line — so a setting that had genuinely stuck looked like it had not, which
 // is the same complaint the Apply-order bug produced for a different reason.
 test("dialog: the summary describes a conflict policy, which is a change like any other", () => {
-    assert.equal(d.summariseSettings({ output: { onConflict: "skip" } }), "skip existing");
-    assert.equal(d.summariseSettings({ output: { onConflict: "overwrite" } }), "overwrite");
-    assert.equal(d.summariseSettings({ output: { onConflict: "unique" } }), "save as new");
+    assert.equal(d.summariseSettings({ output: { onConflict: "skip" } }), "Skip Existing");
+    assert.equal(d.summariseSettings({ output: { onConflict: "overwrite" } }), "Overwrite");
+    assert.equal(d.summariseSettings({ output: { onConflict: "unique" } }), "Save as New");
 
     assert.equal(d.summariseSettings({ output: { onConflict: "ask" } }), null,
         "ask is the default and must stay silent, like alongside and {name}");
@@ -623,7 +630,7 @@ test("dialog: the summary describes a conflict policy, which is a change like an
     // It joins the rest rather than replacing it.
     assert.equal(
         d.summariseSettings({ video: { mode: "copy" }, output: { onConflict: "skip" } }),
-        "copy video · skip existing"
+        "Copy Video · Skip Existing"
     );
 });
 

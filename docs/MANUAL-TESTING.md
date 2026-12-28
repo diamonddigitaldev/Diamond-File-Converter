@@ -768,7 +768,7 @@ What changed, and so what to poke at:
       where you actually stopped, not somewhere you passed through.
 - [x] The readout says **covering** a span, not "keeping" one.
 - [x] Press **Single Frame**: one handle, one preview, and the readout clears.
-- [x] Apply, and the card now reads **1 image**.
+- [x] Apply, and the card now reads **1 Image**.
 - [x] Reopen the dialog — it is still on **Single Frame**.
 - [x] Convert. Exactly **one** PNG lands, next to the source, and it is **not a
       black frame** *(an unspecified single frame is taken from the middle)*.
@@ -1715,10 +1715,10 @@ A one-time migration now removes them, so the job model's own defaults govern.
       file, gave it a format so it read Ready, opened Advanced options,
       touched nothing but **If it already exists** → **Skip the file**, and
       pressed Apply. A green summary line now appears under the card's
-      metadata, reading `skip existing`. Also re-verified Overwrite
-      (`overwrite`) and Save as a new file (`save as new`) each produce their
+      metadata, reading `Skip Existing`. Also re-verified Overwrite
+      (`Overwrite`) and Save as a new file (`Save as New`) each produce their
       own summary line the same way, and that a codec change combined with a
-      conflict policy shows both, joined by `·` (e.g. `VP9 · skip existing`).
+      conflict policy shows both, joined by `·` (e.g. `VP9 · Skip Existing`).
       Full detail is in the new `## 2.0.0-alpha.5 — the QA failures, fixed`
       section under "The summary line reports the conflict policy".
 - [x] Do the same on a card that **already** had that exact format chosen — it
@@ -1897,17 +1897,17 @@ danger are white on colour.
 - [x] Queue a file, give it a format so it reads Ready. Verified.
 - [x] Open **Advanced options**, touch **nothing** except **If it already
       exists** → **Skip the file**. Apply. Verified.
-- [x] A green summary line now appears on the card, reading `skip existing`.
+- [x] A green summary line now appears on the card, reading `Skip Existing`.
       Verified — this is exactly the case that failed on 09-07 (a
       conflict-policy-only change produced no summary line at all). Now fixed.
-- [x] Repeat with **Overwrite** (`overwrite`) and **Save as a new file**
-      (`save as new`). Verified both — summary read `overwrite`, then
-      `save as new`.
+- [x] Repeat with **Overwrite** (`Overwrite`) and **Save as a new file**
+      (`Save as New`). Verified both — summary read `Overwrite`, then
+      `Save as New`.
 - [x] Set it back to **Ask me**: the summary line disappears again, because the
       default is not a change. Verified.
 - [x] Set a codec **and** a conflict policy: both appear, joined by `·`.
       Verified: codec VP9 + conflict policy "Skip the file" → summary line
-      read `VP9 · skip existing`.
+      read `VP9 · Skip Existing`.
 
 ### The conflict prompt can abort the run
 
@@ -2714,7 +2714,7 @@ Use a video long enough to convert for ten seconds or more (a few minutes of
       **Convert**. While the first runs, both cards' **tune** icons are dimmed
       and do nothing when clicked, and both format selects are disabled. The
       second is still queued, so its are too.
-- [x] On a frames conversion (a video to PNG), the orange "about N images"
+- [x] On a frames conversion (a video to PNG), the orange "About N Images"
       line is not clickable while the job is in the batch.
 - [x] When the batch finishes, the tune icon, the image-count line and the
       format select all work again. Advanced Options opens, and Apply says
@@ -3221,6 +3221,13 @@ a 4K video.
       trim it says "Copying can keep a few extra frames."
 - [ ] Drag an image's **Quality**. The slider reaches the edge and keeps its
       length.
+
+### What a card says is set
+
+- [ ] Set the video to MP4, "Copy without re-encoding", a trim and a name of
+      your own. The card says "Copy Video · Trim 0:04–0:08.40 · Renamed".
+- [ ] Set a video to **PNG**. The card says "About 1,500 Images", or "1 Image"
+      for a single frame. Click it: Advanced Options opens.
 
 ### Join
 
