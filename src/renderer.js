@@ -1495,7 +1495,7 @@ function syncModalControls() {
     mirror.disabled = !canMirror;
     mirror.textContent = canMirror
         ? "Mirror the source folders"
-        : "Mirror the source folders (add a folder to use this)";
+        : "Mirror the source folders (Add a folder to use this)";
     if (!canMirror && $("jm-routing").value === "mirror") $("jm-routing").value = "alongside";
 
     schedulePreview();

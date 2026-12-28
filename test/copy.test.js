@@ -31,3 +31,17 @@ test("copy: nothing the app shows has an em dash", () => {
     }
     assert.deepEqual(found, []);
 });
+
+test("copy: brackets in a dropdown entry start with a capital", () => {
+    const renderer = fs.readFileSync(path.join(SRC, "renderer.js"), "utf8");
+    const page = fs.readFileSync(path.join(SRC, "index.html"), "utf8");
+    const entries = [
+        // The entries in the page, and the one the script rewords.
+        ...[...page.matchAll(/<option[^>]*>([^<]*)</g)].map(m => m[1]),
+        ...stringsOf(renderer).filter(s => s.startsWith("\"Mirror the source folders")),
+        // The lists the script fills from labels.
+        ...stringsOf(fs.readFileSync(path.join(SRC, "core", "display.js"), "utf8")),
+    ];
+    assert.ok(entries.includes("\"Mirror the source folders (Add a folder to use this)\""));
+    assert.deepEqual(entries.filter(entry => / \([a-z]/.test(entry)), []);
+});
