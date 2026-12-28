@@ -38,6 +38,10 @@ test("conflict: main.js still threads the user's setting into the job", () => {
         "main.js must pass settings.onConflict into createJob, or the prompt is unreachable");
     assert.match(main, /conflictResolver:\s*resolveConflict/,
         "the runner must be given the resolver");
+    assert.match(main, /function resolveConflict\(job, candidatePath, look\) \{\s*return batches\.resolveConflict\([^;]+, look\);/,
+        "without look, Overwrite for all covers this run's own results");
+    assert.match(main, /job\.submittedAt = batches\.startedAt\(job\.id\);[^]*?active\.enqueue\(job\);/,
+        "timed from the press, not from when its details had been read");
 });
 
 // ---------------------------------------------------------------------------
@@ -270,7 +274,7 @@ test("conflict: \"File Already Exists\" is asked in the page, and carries the ab
     assert.match(renderer, /title: "File Already Exists",[\s\S]*?choices: \[\s*\{ value: "cancelAll", label: "Cancel All" \},\s*\{ value: "skip", label: "Skip This File" \},\s*\{ value: "overwrite", label: "Overwrite" \},\s*\{ value: "unique", label: "Save as New" \},\s*\],\s*cancel: "cancelAll",\s*defaultChoice: "unique",\s*applyToAll: true,/,
         "the prompt must offer a whole-run abort as well as a per-file answer, with Save as New the safe default");
     const { applyConflictChoice } = require("../src/core/batches");
-    assert.deepEqual(applyConflictChoice("skip", "C:\\out\\a.mp4", false), { action: "skip" },
+    assert.deepEqual(applyConflictChoice("skip"), { action: "skip" },
         "Skip must settle the card as Skipped, which the runner already knows how to do");
 });
 
@@ -288,7 +292,12 @@ test("conflict: Cancel All ends the run, not just the file it was answered on", 
     assert.match(main, /IPC\.JOB_RUN, \(_event, \{ batch, \.\.\.spec \}\) => batches\.run\(batch \?\? spec\.id, spec\.id, /,
         "each run of the page's is a batch of its own");
     assert.match(main, /IPC\.JOB_CANCEL, \(_event, jobId\) => batches\.cancelJob\(jobId\)\)/);
-    assert.match(main, /IPC\.QUEUE_CANCEL_ALL, \(\) => batches\.cancelAll\(\)\)/);
+    assert.match(main, /IPC\.QUEUE_CANCEL_ALL, \(\) => batches\.cancelConversions\(\)\)/);
+    assert.match(main, /IPC\.JOIN_RUN, \(_event, spec\) => batches\.run\(spec\.id, spec\.id, \(\) => runSubmittedJoin\(spec\), "join"\)\)/,
+        "a join must say it's one, or Convert's Cancel stops it too");
+    assert.match(renderer, /abort: \{ onClick: \(\) => api\.cancelConversions\(\) \}/);
+    assert.match(renderer, /\$\("btn-join-cancel"\)\.addEventListener\("click", \(\) => \{ if \(joinRunning\) api\.cancelJob\(joinRunning\); \}\)/);
+    assert.match(main, /app\.on\("will-quit", \(\) => \{\s*if \(runner\) runner\.cancelAll\(\);/, "quitting stops everything");
     assert.match(main, /await probe\.probe\(job\.inputPath\);[^]*?if \(batches\.isCancelled\(job\.id\)\) return [^;]+;\s*const result = await runJobToCompletion\(job\);/,
         "a file cancelled while it was being probed must not be handed to the runner");
     assert.match(renderer, /cancel: "cancelAll",/,

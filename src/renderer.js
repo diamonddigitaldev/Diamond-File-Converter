@@ -2368,7 +2368,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     actionBar = kit.ui.actionBar({
         run: { label: "Convert", onClick: startConversion },
-        abort: { onClick: () => api.cancelAll() },
+        abort: { onClick: () => api.cancelConversions() },
         clear: {
             onClick: () => {
                 jobs = [];

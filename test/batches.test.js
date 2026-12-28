@@ -44,7 +44,7 @@ function overlapping(t, { concurrency = 4 } = {}) {
     });
 
     /** Submit one file in a batch. `probing` holds it, as main does while it reads the file's details. */
-    function submit(name, batch, { onConflict = CONFLICT.ASK, probing = null } = {}) {
+    function submit(name, batch, { onConflict = CONFLICT.ASK, probing = null, kind } = {}) {
         const inputPath = path.join(dir, `${name}.mov`);
         fs.writeFileSync(inputPath, "");
         if (onConflict === CONFLICT.ASK) fs.writeFileSync(path.join(dir, `${name}.mp4`), "");
@@ -62,9 +62,9 @@ function overlapping(t, { concurrency = 4 } = {}) {
                 runner.enqueue(job);
                 runner.start();
             });
-        }).then((result) => { results[name] = result.status; });
+        }, kind).then((result) => { results[name] = result.status; });
     }
-    return { batches, children, asked, results, submit };
+    return { batches, runner, children, asked, results, submit };
 }
 
 test("batches: an answer for all the files of one run isn't given to a card started beside it", async (t) => {
@@ -127,7 +127,7 @@ test("batches: a file started while the last cancelled one is closing isn't canc
     h.submit("a", "bar", { onConflict: CONFLICT.OVERWRITE });
     h.submit("b", "bar", { onConflict: CONFLICT.OVERWRITE });
     await settle();
-    h.batches.cancelAll();
+    h.batches.cancelConversions();
     h.submit("next", "its own", { onConflict: CONFLICT.OVERWRITE });
     await settle();
     for (const name of ["a", "b"]) h.children.get(name).emit("close", null);
@@ -140,9 +140,35 @@ test("batches: cancelled while its prompt is open, a file isn't written whatever
     const h = overlapping(t);
     h.submit("a", "bar");
     await settle();
-    h.batches.cancelAll();
+    h.batches.cancelConversions();
     h.asked[0].answer("overwrite");
     await settle();
     assert.equal(h.results.a, STATUS.CANCELLED);
     assert.equal(h.children.size, 0);
+});
+
+test("batches: Convert's Cancel stops every conversion and leaves the join, and Join's stops only the join", async (t) => {
+    const h = overlapping(t);
+    const overwrite = { onConflict: CONFLICT.OVERWRITE };
+    h.submit("bar", "bar", overwrite);
+    h.submit("card", "its own", overwrite);
+    h.submit("join", "join", { ...overwrite, kind: "join" });
+    await settle();
+    h.batches.cancelConversions();
+    assert.deepEqual(["bar", "card", "join"].map((name) => h.children.get(name).killed), ["SIGKILL", "SIGKILL", undefined]);
+
+    h.submit("later", "later", overwrite);
+    await settle();
+    h.batches.cancelJob("join");
+    assert.equal(h.children.get("join").killed, "SIGKILL");
+    assert.equal(h.children.get("later").killed, undefined);
+});
+
+test("batches: quitting stops the conversions and the join", async (t) => {
+    const h = overlapping(t);
+    h.submit("card", "its own", { onConflict: CONFLICT.OVERWRITE });
+    h.submit("join", "join", { onConflict: CONFLICT.OVERWRITE, kind: "join" });
+    await settle();
+    h.runner.cancelAll();
+    assert.deepEqual(["card", "join"].map((name) => h.children.get(name).killed), ["SIGKILL", "SIGKILL"]);
 });

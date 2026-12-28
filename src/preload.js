@@ -54,7 +54,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     cancelJob:      (jobId) => ipcRenderer.invoke(CH.JOB_CANCEL, jobId),
     previewJob:     (spec)  => ipcRenderer.invoke(CH.JOB_PREVIEW, spec),
     runJoin:        (spec)  => ipcRenderer.invoke(CH.JOIN_RUN, spec),
-    cancelAll:      ()      => ipcRenderer.invoke(CH.QUEUE_CANCEL_ALL),
+    cancelConversions: ()   => ipcRenderer.invoke(CH.QUEUE_CANCEL_ALL),
     setConcurrency: (n)     => ipcRenderer.invoke(CH.QUEUE_SET_CONCURRENCY, n),
 
     onJobProgress: (cb) => on(CH.JOB_PROGRESS, cb),
