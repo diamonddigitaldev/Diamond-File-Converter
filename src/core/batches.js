@@ -151,12 +151,13 @@ class Batches {
         }
         if (all && batch) {
             // Files that were there before and this run's own results are answered
-            // for apart, and an answer never changes one already given. Said of a
-            // file, only Save as New covers results too, as it loses neither.
-            // Overwrite never covers them: two files of one run with the same
-            // output name would lose the first one's result to it.
-            batch.choices.file ??= choice;
-            if (choice === "unique" || (choice === "skip" && askedOverResult)) batch.choices.result ??= choice;
+            // for apart. The latest answer covers the files left, except that
+            // Overwrite never undoes a safer one. It never covers results: two
+            // files of one run with the same output name would lose the first
+            // one's result to it. Skip covers them only if it was said of one.
+            if (choice !== "overwrite") batch.choices.file = choice;
+            else batch.choices.file ??= choice;
+            if (choice === "unique" || (choice === "skip" && askedOverResult)) batch.choices.result = choice;
         }
         // Cancelled while the prompt was open: the answer comes too late.
         if (this.isCancelled(job.id)) return { action: "cancel" };

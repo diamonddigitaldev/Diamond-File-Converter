@@ -375,6 +375,26 @@ test("names: Overwrite, for all, said of a result doesn't undo Skip, for all, sa
     assert.equal(h.read("clip.mp4"), "all of clip.avi");
 });
 
+for (const [choice, status] of [["unique", STATUS.DONE], ["skip", STATUS.SKIPPED]]) {
+    test(`names: ${choice}, for all, takes over from an earlier Overwrite, for all`, async (t) => {
+        const h = harness(t, { concurrency: 8 });
+        h.write("a.mp4", "there before");
+        h.write("z.mp4", "there before");
+        for (const source of ["a.mov", "clip.mov", "clip.avi", "z.mov"]) h.convert(source, "bar");
+        await settle();
+        h.asked[0].answer("overwrite", true);
+        await settle();
+        h.asked[1].answer(choice, true);
+        await settle();
+        for (const child of h.children.values()) child.succeed();
+        await settle();
+        assert.equal(h.asked.length, 2);
+        assert.equal(h.read("a.mp4"), "all of a.mov");
+        assert.equal(h.read("z.mp4"), "there before");
+        assert.equal(h.results["z.mov"].status, status);
+    });
+}
+
 for (const [setting, status, kept] of [[CONFLICT.SKIP, STATUS.SKIPPED, "there before"], [CONFLICT.OVERWRITE, STATUS.DONE, "all of clip.avi"]]) {
     test(`names: a card set to ${setting} keeps to it once only the file that was there is left`, async (t) => {
         const h = harness(t, { concurrency: 8 });
