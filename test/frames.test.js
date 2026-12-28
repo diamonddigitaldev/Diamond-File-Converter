@@ -75,6 +75,9 @@ const CLIPS = {
     // The same as most recorders write it, which doesn't say how long a frame is held.
     "reordered.mp4": { rate: "25", fps: 14, codec: ["-vf", "settb=1/90000,setpts='(N*0.04+3*gt(N,30))/TB'",
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000"] },
+    // 60 a second that averages far fewer, as a recording of a mostly still screen does.
+    "quick.mp4": { rate: "60", fps: 20, codec: ["-vf", "settb=1/90000,setpts='(N/60+1*gt(N,40)+1*gt(N,80))/TB'",
+        "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000"] },
     // Stiller: a short burst, then a frame every eight seconds or so.
     "sparse.mp4": { rate: "25", fps: 0.6, codec: ["-frames:v", "20", "-vf", "settb=1/90000,setpts='if(lt(N,15),N*0.04,0.6+(N-15)*7.8)/TB'",
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-video_track_timescale", "90000"] },
@@ -282,6 +285,30 @@ for (const name of ["held.mp4", "reordered.mp4"]) {
         }
     });
 }
+
+test("only the last frame is given its length up to the cut", { skip }, async () => {
+    for (const [name, trim] of [["reordered.mp4", { start: 0.1, end: 0.28 }], ["reordered.mp4", { start: 1, end: 3.5 }], ["quick.mp4", { start: 0.107, end: 2.135 }], ["quick.mp4", { start: 0.107, end: 1.5 }]]) {
+        const source = await clip(name);
+        for (const targetExt of ["mkv", "webm", "mp4", "gif"]) {
+            const job = createJob({ inputPath: source.inputPath, targetExt, trim });
+            job.inputMeta = { duration: source.duration, video: { fps: source.fps, tickRate: Number(CLIPS[name].rate) } };
+            await readKeptEnds(ffmpeg, job);
+            const outputPath = path.join(dir, `last-${exports_++}.${targetExt}`);
+            // As they're handed to the file, before it rounds them to its own clock.
+            const args = buildArgs(job, { outputPath, progress: false });
+            const { status, stdout, stderr } = await runToEnd([...args.slice(0, -1), "-an", "-f", "framecrc", "-"]);
+            assert.equal(status, 0, stderr.slice(-400));
+            const base = /#tb 0: (\d+)\/(\d+)/.exec(String(stdout));
+            const packets = String(stdout).split("\n").filter(l => l.startsWith("0,")).map(l => l.split(",").map(Number))
+                .map(([, , at, length]) => [at, at + length].map(n => (n * base[1]) / base[2])).sort((a, b) => a[0] - b[0]);
+            const label = `${name} ${trim.start}–${trim.end} to ${targetExt}`;
+            const early = packets.slice(0, -1).filter(([, ends], i) => ends > packets[i + 1][0] + 0.002);
+            assert.deepEqual(early, [], label);
+            const span = trim.end - trim.start;
+            assert.ok(Math.abs(packets.at(-1)[1] - span) < 0.045, `${label}: ends at ${packets.at(-1)[1]}, not ${span}`);
+        }
+    }
+});
 
 test("a trim with no picture in it is told apart from one with a picture", { skip }, async () => {
     for (const [name, trim, empty] of [

@@ -145,9 +145,12 @@ function buildArgs(job, opts = {}) {
             const short = `min(DURATION\\,${upTo(span)})`;
             // Many files don't say how long a frame is held, only when the next
             // one comes. The next is past the cut, so the last is given its
-            // length here, from when it was read to go.
+            // length here, from when it was read to go. Told from the one before
+            // by half a tick of the clock both were rounded to, and a hair more: a
+            // tie goes up, and the time read can be a tick of the source low.
+            const tick = 1 / Math.min(job.inputMeta?.video?.tickRate || outputRate(job), 500);
             args.push("-bsf:v", `setts=pts=PTS:dts=DTS:duration=${kept && !evened
-                ? `if(gte(PTS*TB\\,${(kept.last - 0.5 / outputRate(job)).toFixed(6)})\\,${upTo(kept.until)}\\,${short})` : short}`);
+                ? `if(gt(PTS*TB\\,${(kept.last - tick / 2 + 2e-5).toFixed(6)})\\,${upTo(kept.until)}\\,${short})` : short}`);
         }
     }
 
