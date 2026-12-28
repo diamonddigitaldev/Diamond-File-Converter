@@ -178,18 +178,31 @@
         return parts.join(" · ");
     }
 
-    /** Short status line for a card, plus the semantic tone to colour it with. */
-    function describeStatus(job) {
+    /** Is this card sent to main and waiting its turn? */
+    const isQueued = (job, inFlight) => job.status === STATUS.PENDING && inFlight.has(job.id);
+
+    /**
+     * Short status line for a card, plus the semantic tone to colour it with.
+     * The words are Dropgate's upload cards', with "convert" for "upload".
+     */
+    function describeStatus(job, inFlight = new Set()) {
+        if (isQueued(job, inFlight)) return { text: "Queued.", tone: "muted" };
         switch (job.status) {
             case STATUS.RUNNING:
-                return { text: "Converting", tone: "running" };
+                // No percent when the length isn't known, as for a picture.
+                return {
+                    text: typeof job.progress === "number" ? `Converting ${Math.floor(job.progress)}%` : "Converting…",
+                    tone: "running",
+                };
             case STATUS.DONE:
                 return {
-                    text: job.isDirectory ? countOf(job.fileCount, "frame") : "Done",
+                    text: job.isDirectory ? `Converted · ${countOf(job.fileCount, "Frame")}` : "Converted",
                     tone: "success",
                 };
-            case STATUS.ERROR:
-                return { text: job.error || "Failed", tone: "danger" };
+            case STATUS.ERROR: {
+                const reason = job.error || "The conversion stopped.";
+                return { text: `Failed: ${reason[0].toUpperCase()}${reason.slice(1)}`, tone: "danger" };
+            }
             case STATUS.CANCELLED:
                 return { text: "Cancelled", tone: "muted" };
             case STATUS.SKIPPED:
@@ -228,21 +241,31 @@
         return job;
     }
 
-    /** The buttons under a card, in order: an id the renderer wires, and the label. */
-    function cardActions(job) {
-        const button = (id, label, variant = "btn-outline-secondary") => ({ id, label, variant });
+    /**
+     * The buttons under a card, in order: an id the renderer wires, the label,
+     * and whether it's off. As on Dropgate's upload cards: Convert while it
+     * waits (greyed out until it has a format, which its status asks for),
+     * Cancel from then until it ends, and Retry, back to Ready, if it didn't
+     * convert.
+     */
+    function cardActions(job, inFlight = new Set()) {
+        const button = (id, label, variant = "btn-outline-secondary", disabled = false) => ({ id, label, variant, disabled });
+        const cancel = button("cancel", "Cancel", "btn-outline-danger");
+        if (isQueued(job, inFlight)) return [cancel];
         switch (job.status) {
             case STATUS.RUNNING:
-                return [button("cancel", "Cancel", "btn-outline-danger")];
+                return [cancel];
             case STATUS.DONE:
                 return [
                     ...(job.outputPath ? [button("reveal", job.isDirectory ? "Open Folder" : "Show in Folder")] : []),
                     button("convertAgain", "Convert Again"),
                 ];
             case STATUS.ERROR:
+            case STATUS.CANCELLED:
+            case STATUS.SKIPPED:
                 return [button("retry", "Retry")];
             default:
-                return [];
+                return [button("convert", "Convert", "btn-primary", !job.targetExt)];
         }
     }
 
@@ -250,11 +273,12 @@
      * The cards Convert runs: those selected, or every card when none is,
      * that have a format and haven't converted. Convert used to run every
      * card whatever was selected, while the bulk bar beside it already said
-     * "Convert selected to"; a selection now means the same to both.
+     * "Convert selected to"; a selection now means the same to both. One
+     * already under way, from its own Convert, isn't sent again.
      */
-    function runScope(jobs, selection) {
+    function runScope(jobs, selection, inFlight = new Set()) {
         const scope = selection.size > 0 ? jobs.filter(j => selection.has(j.id)) : jobs;
-        return scope.filter(j => j.targetExt && j.status !== STATUS.DONE);
+        return scope.filter(j => j.targetExt && j.status !== STATUS.DONE && !inFlight.has(j.id));
     }
 
     /**
@@ -263,9 +287,9 @@
      * 2026-12-04), so it never promises more than it does. A selection with
      * none to run reads "Convert Selected", and the button is off.
      */
-    function runLabel(jobs, selection) {
+    function runLabel(jobs, selection, inFlight = new Set()) {
         if (selection.size === 0) return "Convert";
-        const count = runScope(jobs, selection).length;
+        const count = runScope(jobs, selection, inFlight).length;
         return count > 0 ? `Convert ${count} Selected` : "Convert Selected";
     }
 
@@ -282,9 +306,9 @@
 
     /**
      * The action bar's first line. While converting it describes the run (the
-     * cards Convert sent): cards an earlier run finished aren't part of it, and
-     * counting them opened a second run with the first one's outcome. At rest
-     * it describes every card.
+     * cards sent since nothing was converting): cards an earlier run finished
+     * aren't part of it, and counting them opened a second run with the first
+     * one's outcome. At rest it describes every card.
      */
     function barSummary(jobs, run, converting) {
         const shown = converting ? run : jobs;

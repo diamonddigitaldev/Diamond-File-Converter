@@ -19,16 +19,20 @@ const p = window.pathAPI;
 let jobs = [];
 let selection = new Set();
 let selectionAnchor = null;
+// Is a run of the bar's own Convert under way? Its button is Cancel meanwhile.
 let converting = false;
-// Jobs handed to main and not yet back. Their format and settings were sent
-// when Convert was pressed, so nothing edited on them now would take effect.
+// Jobs handed to main and not yet back, from the bar's Convert or a card's own.
+// Their format and settings were sent when it was pressed, so nothing edited on
+// them now would take effect.
 let inFlight = new Set();
-// The jobs the last Convert sent, kept after they're back, so the bar's
-// progress and count describe that run and not cards it left alone. The jobs
-// themselves, not their ids: removing a card doesn't stop its conversion, and
-// the bar still counts it. Forgotten once cards are added or removed,
-// or when the run ends if that happened during it.
+// The run: the jobs sent since nothing was converting, kept after they're back,
+// so the bar's progress and count describe them and not cards left alone. The
+// jobs themselves, not their ids: removing a card doesn't stop its conversion,
+// and the bar still counts it. Forgotten once cards are added, removed or
+// sent back to Ready, or when the run ends if cards came or went during it.
 let lastRun = [];
+// The cards listed as the run began, to tell whether any have come or gone.
+let runListed = "";
 
 /** Are this card's format and options fixed: in the run, or converted until Convert Again? */
 function isLocked(job) {
@@ -83,6 +87,11 @@ function addFiles(filePaths, mirrorRoot = null) {
         if (!entry) { rejected.push({ path: filePath, reason: "unsupported" }); continue; }
         if (jobs.some(j => samePath(j.filePath, filePath))) { duplicates++; continue; }
 
+        // Removed while it converted, and still converting: its card comes back
+        // as it was. A new one could be converted onto the same output meanwhile.
+        const underWay = lastRun.find(j => inFlight.has(j.id) && samePath(j.filePath, filePath));
+        if (underWay) { jobs.push(underWay); added++; continue; }
+
         jobs.push({
             id: generateId(),
             filePath,
@@ -107,7 +116,7 @@ function addFiles(filePaths, mirrorRoot = null) {
     }
 
     if (added > 0) {
-        if (!converting) lastRun = [];
+        if (inFlight.size === 0) lastRun = [];
         render();
         probeNewJobs();
     }
@@ -244,14 +253,11 @@ async function probeNewJobs() {
     const pending = jobs.filter(j => j.meta === null);
     for (const job of pending) {
         job.meta = { pending: true };
-        api.probeFile(job.filePath).then((meta) => {
-            const current = jobs.find(j => j.id === job.id);
-            if (!current) return;
-            current.meta = meta;
-            updateCard(current);
-        }).catch(() => {
-            const current = jobs.find(j => j.id === job.id);
-            if (current) { current.meta = { ok: false }; updateCard(current); }
+        // Kept even if the card has been removed: it can come back while its
+        // file converts (addFiles), and would read "Reading…" for good.
+        api.probeFile(job.filePath).catch(() => ({ ok: false })).then((meta) => {
+            job.meta = meta;
+            updateCard(job);
         });
     }
 }
@@ -295,8 +301,17 @@ function removeJobs(ids) {
     const set = new Set(ids);
     jobs = jobs.filter(j => !set.has(j.id));
     selection = display.pruneSelection(selection, orderedIds());
-    if (!converting) lastRun = [];
+    if (inFlight.size === 0) lastRun = [];
     render();
+}
+
+/**
+ * Send a card back to Ready. It leaves the run, which it's no part of until
+ * it's sent again: counted there, it held the bar short of full.
+ */
+function reopenJob(job) {
+    display.reopen(job);
+    lastRun = inFlight.size > 0 ? lastRun.filter(j => j !== job) : [];
 }
 
 /** A job by its id, among the cards or in the run, whose cards may have been removed. */
@@ -362,7 +377,7 @@ function setTarget(ids, targetExt) {
         // A job that failed or was cancelled becomes runnable again under a
         // new target, so send it back to pending rather than leaving an old
         // error sitting on the card. (A finished one is locked, above.)
-        if (job.status !== "pending") display.reopen(job);
+        if (job.status !== "pending") reopenJob(job);
 
         updateCard(job);
     }
@@ -371,12 +386,18 @@ function setTarget(ids, targetExt) {
 
 // -- Rendering ---------------------------------------------------------------
 
-function render() {
+/** Show the grid or its empty state, and the bar while there's anything for it to say. */
+function renderFrame() {
     const hasJobs = jobs.length > 0;
 
     $("empty-state").classList.toggle("d-none", hasJobs);
     $("grid-scroll").classList.toggle("d-none", !hasJobs);
-    $("action-bar").classList.toggle("d-none", !hasJobs);
+    // With every card removed, files still converting keep the bar, and its Cancel.
+    $("action-bar").classList.toggle("d-none", !hasJobs && inFlight.size === 0);
+}
+
+function render() {
+    renderFrame();
 
     const grid = $("job-grid");
     grid.innerHTML = "";
@@ -505,9 +526,9 @@ function buildCard(job) {
     progress.element.classList.add("card-progress", "d-none");
     cardProgress.set(card, progress);
 
-    // -- actions (revealed once a job finishes)
+    // -- actions
     const actions = document.createElement("div");
-    actions.className = "card-actions d-none";
+    actions.className = "card-actions";
 
     card.append(head, meta, outputLine, settingsLine, convert, status, progress.element, actions);
     card.addEventListener("click", (e) => handleCardClick(job.id, e));
@@ -567,7 +588,7 @@ function paintCard(card, job) {
         settingsLine.title = summary;
     }
 
-    const { text, tone } = display.describeStatus(job);
+    const { text, tone } = display.describeStatus(job, inFlight);
     const status = card.querySelector(".card-status");
     status.className = `card-status tone-${tone}`;
     const statusText = status.querySelector(".status-text");
@@ -594,41 +615,44 @@ function paintCard(card, job) {
 
 function renderCardActions(card, job) {
     const actions = card.querySelector(".card-actions");
+    const wanted = display.cardActions(job, inFlight);
 
     // Repainted on every progress tick, so the buttons are only rebuilt when
     // what they are changes. Rebuilding them each time swapped the Cancel
     // button out from under the pointer, and its hover flickered as it ran.
-    const key = `${job.status}|${job.outputPath ?? ""}|${job.isDirectory === true}`;
+    const key = JSON.stringify([wanted, job.outputPath ?? "", job.isDirectory === true]);
     if (actions.dataset.key === key) return;
     actions.dataset.key = key;
-    actions.innerHTML = "";
+    const hadFocus = actions.contains(document.activeElement);
 
     const handlers = {
+        convert: () => convertJobs([job]),
         cancel: () => api.cancelJob(job.id),
         reveal: () => (job.isDirectory ? api.openPath(job.outputPath) : api.showInFolder(job.outputPath)),
         retry: () => {
-            display.reopen(job);
+            reopenJob(job);
             updateCard(job);
         },
         // Unlocks the card at Ready, with the format and options it converted
-        // with, for Convert to run again. Its button goes with the Done, so
-        // the keyboard carries on from the format.
+        // with, for Convert to run again. Its button goes with the Converted,
+        // so the keyboard carries on from the format.
         convertAgain: () => {
-            display.reopen(job);
+            reopenJob(job);
             updateCard(job);
             card.querySelector(".card-target").focus();
         },
     };
-    const buttons = display.cardActions(job).map(({ id, label, variant }) => makeAction(label, variant, handlers[id]));
-
-    actions.classList.toggle("d-none", buttons.length === 0);
-    for (const b of buttons) actions.appendChild(b);
+    actions.replaceChildren(...wanted.map(({ id, label, variant, disabled }) => makeAction(label, variant, disabled, handlers[id])));
+    // The focus moves with the action, as on the kit's bar, so the keyboard isn't sent back to the top of the page.
+    if (hadFocus) actions.querySelector("button:not(:disabled)")?.focus();
 }
 
-function makeAction(label, variant, onClick) {
+function makeAction(label, variant, disabled, onClick) {
     const btn = document.createElement("button");
+    btn.type = "button";
     btn.className = `btn btn-sm ${variant}`;
     btn.textContent = label;
+    btn.disabled = disabled;
     btn.addEventListener("click", (e) => {
         e.stopPropagation();
         onClick();
@@ -693,7 +717,7 @@ function renderSelection() {
 }
 
 /**
- * The bulk bar's format and Bulk Edit are off while converting, and while
+ * The bulk bar's format and Bulk Edit are off during the bar's own run, and while
  * every card they'd apply to is locked: setTarget and the dialog pass a locked
  * card by, so a scope of converted cards would take a pick and change nothing.
  * Called with the bar and with every card's repaint, as a card's lock changes.
@@ -718,14 +742,15 @@ function renderActionBar() {
     const settled = jobs.filter(j => j.status !== "pending" && j.status !== "running").length;
 
     // Once anything has finished, the outcome is what matters. This used to be
-    // tied to `converting`, so the moment a run ended the bar snapped back to
+    // tied to a run being under way, so the moment a run ended the bar snapped back to
     // "1 file queued" — describing files that had just been converted as still
     // waiting. And while a run was under way with nothing finished yet, the
     // summary read "Nothing converted", which is true but reads like a failure.
-    const summary = display.barSummary(jobs, lastRun, converting);
+    const active = inFlight.size > 0;
+    const summary = display.barSummary(jobs, lastRun, active);
 
     let detail;
-    if (converting) detail = `${running} running`;
+    if (active) detail = `${running} running`;
     else if (withoutTarget > 0) detail = `${kit.format.countOf(withoutTarget, "file")} still ${kit.format.plural(withoutTarget, "needs", "need")} a format`;
     // After a finished run "Ready to convert" would be misleading, so the
     // outcome in the summary is left to speak for itself.
@@ -739,16 +764,22 @@ function renderActionBar() {
     // needs its own count, or it sits enabled doing nothing once a batch has
     // finished. Its label and what it runs come from the same runScope, so
     // "Convert 2 Selected" runs exactly those two.
+    //
+    // A card's own Convert leaves the bar's as it is, so the rest can still be
+    // run beside it; that card has its own Cancel. Once a converting file has
+    // no card, the bar's Cancel is the only one left to stop it.
+    const listed = new Set(jobs);
+    const cardless = lastRun.some(j => inFlight.has(j.id) && !listed.has(j));
     actionBar.update({
         summary,
         detail,
         // A run of the selection is measured on its own cards: across every
         // card, the ones it left alone held the bar short of 100%.
         percent: display.overallProgress(lastRun.length > 0 ? lastRun : jobs),
-        running: converting,
-        canRun: display.runScope(jobs, selection).length > 0,
-        canClear: !converting,
-        runLabel: display.runLabel(jobs, selection),
+        running: converting || cardless,
+        canRun: display.runScope(jobs, selection, inFlight).length > 0,
+        canClear: !active && jobs.length > 0,
+        runLabel: display.runLabel(jobs, selection, inFlight),
     });
     lockBulkControls();
 }
@@ -1530,7 +1561,8 @@ function applyJobModal() {
 
 // -- Conversion --------------------------------------------------------------
 
-async function startConversion() {
+/** The bar's Convert. */
+function startConversion() {
     // Already-converted cards are left alone. This used to take every card
     // with a format, so fixing one failed file and pressing Convert again
     // resubmitted the whole finished batch — and every one of those outputs
@@ -1538,12 +1570,20 @@ async function startConversion() {
     // Re-running a finished card is what its own Convert Again button is for:
     // it sends that card back to Ready, and only that card runs again.
     // With cards selected, only those run, as the button's label says.
-    const runnable = display.runScope(jobs, selection);
-    if (runnable.length === 0) return;
+    return convertJobs(display.runScope(jobs, selection, inFlight), { fromBar: true });
+}
+
+/**
+ * Convert these cards: all the bar's Convert runs, or the one whose own
+ * Convert was pressed. Runs overlap, in the runner's one pool, and the bar
+ * describes them together.
+ */
+async function convertJobs(wanted, { fromBar = false } = {}) {
+    if (wanted.length === 0) return;
 
     // Frame extraction can write thousands of files from one click, and the
     // only hint beforehand is a line on the card. Ask once, with the number.
-    const frames = runnable.reduce((total, job) => total + frameCountOf(job), 0);
+    const frames = wanted.reduce((total, job) => total + frameCountOf(job), 0);
     if (frames >= FRAME_CONFIRM_THRESHOLD) {
         const ok = await kit.ui.confirm({
             title: "Large Frame Export",
@@ -1556,36 +1596,46 @@ async function startConversion() {
         if (!ok) return;
     }
 
-    converting = true;
-    inFlight = new Set(runnable.map(j => j.id));
-    lastRun = runnable;
-    const listed = orderedIds().join();
+    // Checked as they're sent, so no file is ever converted twice at once.
+    const runnable = wanted.filter(j => !inFlight.has(j.id));
+    if (runnable.length === 0) return;
+
+    if (inFlight.size === 0) {
+        lastRun = [];
+        runListed = orderedIds().join();
+    }
+    if (fromBar) converting = true;
+    lastRun = [...new Set([...lastRun, ...runnable])];
+    for (const job of runnable) inFlight.add(job.id);
     for (const job of runnable) {
         job.status = "pending";
         job.progress = 0;
         job.error = null;
         updateCard(job);
     }
-    renderActionBar();
 
     // Every job is submitted at once; the runner's pool decides how many
     // actually run in parallel. v1 awaited them one at a time.
     // However it ends: a batch that threw would otherwise leave Restart Now
     // asking about a conversion that isn't running.
+    const batch = generateId();
     let results;
     try {
         results = await Promise.all(runnable.map(async (job) => {
+            // One that couldn't be sent has failed, and the rest carry on.
             const result = await api.runJob(
-                { id: job.id, inputPath: job.filePath, targetExt: job.targetExt, ...(job.settings ?? {}),
-                  output: withMirrorRoot(job) });
+                { id: job.id, batch, inputPath: job.filePath, targetExt: job.targetExt, ...(job.settings ?? {}),
+                  output: withMirrorRoot(job) }).catch(() => ({ status: "error", error: "The conversion stopped." }));
             applyResult(job, result);
             return result;
         }));
     } finally {
-        converting = false;
+        if (fromBar) converting = false;
         // Cards came or went while it ran: the run no longer describes the list.
-        if (orderedIds().join() !== listed) lastRun = [];
-        render();
+        if (inFlight.size === 0 && orderedIds().join() !== runListed) lastRun = [];
+        // Not render(): rebuilding the grid would take the focus from another card.
+        renderFrame();
+        renderActionBar();
     }
     announce(results);
 }
@@ -2271,7 +2321,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         credits: { logo: "assets/diamondfileconverter.png" },
         onViewChange,
         // Restart Now asks first while a conversion or a join runs: the restart would stop it.
-        busy: () => (converting ? "A conversion is running." : joinRunning ? "A join is running." : null),
+        busy: () => (inFlight.size > 0 ? "A conversion is running." : joinRunning ? "A join is running." : null),
     });
 
     FORMATS = await api.getFormats();
@@ -2400,7 +2450,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
             e.preventDefault();
             selectAll();
-        } else if (e.key === "Delete" && selection.size > 0 && !converting) {
+        } else if (e.key === "Delete" && selection.size > 0 && !converting && !selectedJobs().some(j => inFlight.has(j.id))) {
             e.preventDefault();
             removeJobs([...selection]);
         } else if (e.key === "Escape") {

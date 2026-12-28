@@ -171,16 +171,26 @@ test("display: status tells the user what to do when no format is chosen", () =>
 
 test("display: a finished job surfaces its real failure reason", () => {
     const failed = d.describeStatus({ status: STATUS.ERROR, error: "Invalid data found" });
-    assert.equal(failed.text, "Invalid data found");
+    assert.equal(failed.text, "Failed: Invalid data found");
+    assert.equal(d.describeStatus({ status: STATUS.ERROR, error: "no such file" }).text, "Failed: No such file");
+    assert.equal(d.describeStatus({ status: STATUS.ERROR }).text, "Failed: The conversion stopped.");
     assert.equal(failed.tone, "danger");
 });
 
-test("display: a frames job reports its frame count, not just 'Done'", () => {
+test("display: a frames job reports its frame count, not just 'Converted'", () => {
     const frames = d.describeStatus({ status: STATUS.DONE, isDirectory: true, fileCount: 30 });
-    assert.equal(frames.text, "30 frames");
+    assert.equal(frames.text, "Converted · 30 Frames");
 
     const single = d.describeStatus({ status: STATUS.DONE, isDirectory: false });
-    assert.equal(single.text, "Done");
+    assert.equal(single.text, "Converted");
+});
+
+test("display: a card's words while it converts are Dropgate's, with \"convert\" for \"upload\"", () => {
+    const waiting = { id: "a", status: STATUS.PENDING, targetExt: "mp4" };
+    assert.deepEqual(d.describeStatus(waiting, new Set(["a"])), { text: "Queued.", tone: "muted" });
+    assert.deepEqual(d.describeStatus(waiting, new Set(["b"])), { text: "Ready", tone: "ready" });
+    assert.equal(d.describeStatus({ status: STATUS.RUNNING, progress: 42.9 }).text, "Converting 42%");
+    assert.equal(d.describeStatus({ status: STATUS.RUNNING, progress: null }).text, "Converting…", "never null%");
 });
 
 test("display: summary counts every outcome", () => {
@@ -374,9 +384,9 @@ test("every target the grid can offer carries what the UI needs to render it", (
 // wrote its own ternary. Everything counted now goes through these helpers.
 // ---------------------------------------------------------------------------
 
-test("a single extracted frame is '1 frame', not '1 frames'", () => {
-    assert.equal(d.describeStatus({ status: STATUS.DONE, isDirectory: true, fileCount: 1 }).text, "1 frame");
-    assert.equal(d.describeStatus({ status: STATUS.DONE, isDirectory: true, fileCount: 30 }).text, "30 frames");
+test("a single extracted frame is '1 Frame', not '1 Frames'", () => {
+    assert.equal(d.describeStatus({ status: STATUS.DONE, isDirectory: true, fileCount: 1 }).text, "Converted · 1 Frame");
+    assert.equal(d.describeStatus({ status: STATUS.DONE, isDirectory: true, fileCount: 30 }).text, "Converted · 30 Frames");
 });
 
 test("summary agrees at one", () => {
@@ -681,15 +691,26 @@ test("card: a converted card offers Convert Again beside its folder, and only it
     assert.deepEqual(labels({ status: STATUS.DONE, outputPath: "C:\\out\\clip", isDirectory: true }), ["Open Folder", "Convert Again"]);
     assert.deepEqual(labels({ status: STATUS.DONE, outputPath: null }), ["Convert Again"],
         "a Done card without a path can still be converted again");
-    assert.deepEqual(labels({ status: STATUS.ERROR }), ["Retry"]);
-    assert.deepEqual(labels({ status: STATUS.RUNNING }), ["Cancel"]);
-    for (const status of [STATUS.PENDING, STATUS.CANCELLED, STATUS.SKIPPED]) {
-        assert.deepEqual(labels({ status }), [], `${status}: Convert in the bar runs it`);
-    }
-    for (const job of [{ status: STATUS.DONE, outputPath: "x" }, { status: STATUS.ERROR }, { status: STATUS.RUNNING }]) {
+    for (const job of [{ status: STATUS.DONE, outputPath: "x" }, { status: STATUS.ERROR }, { status: STATUS.RUNNING }, { status: STATUS.PENDING }]) {
         for (const { label } of d.cardActions(job)) {
             assert.match(label, /^[A-Z][a-z]*( ([A-Z][a-z]*|a|an|and|in|of|on|or|the|to))*$/, `"${label}" is in Title Case`);
         }
+    }
+});
+
+test("card: Convert while it waits, Cancel until it ends, Retry if it didn't convert, as Dropgate's cards", () => {
+    const only = (job, inFlight) => {
+        const actions = d.cardActions(job, inFlight);
+        assert.equal(actions.length, 1);
+        return [actions[0].label, actions[0].variant, actions[0].disabled];
+    };
+    const waiting = { id: "a", status: STATUS.PENDING, targetExt: "mp4" };
+    assert.deepEqual(only(waiting), ["Convert", "btn-primary", false]);
+    assert.deepEqual(only({ ...waiting, targetExt: null }), ["Convert", "btn-primary", true], "greyed out: its status asks for a format");
+    assert.deepEqual(only(waiting, new Set(["a"])), ["Cancel", "btn-outline-danger", false], "queued");
+    assert.deepEqual(only({ ...waiting, status: STATUS.RUNNING }, new Set(["a"])), ["Cancel", "btn-outline-danger", false]);
+    for (const status of [STATUS.ERROR, STATUS.CANCELLED, STATUS.SKIPPED]) {
+        assert.deepEqual(only({ ...waiting, status }), ["Retry", "btn-outline-secondary", false], status);
     }
 });
 
@@ -705,7 +726,7 @@ test("card: Convert Again sends the card back to Ready with its format and optio
     assert.equal(job.targetExt, "mp4");
     assert.equal(job.settings, settings, "the options it converted with are kept, to change or run as they are");
     assert.deepEqual([job.progress, job.outputPath, job.isDirectory, job.fileCount], [0, null, false, 0]);
-    assert.deepEqual(d.cardActions(job), [], "its buttons go with the Done");
+    assert.deepEqual(d.cardActions(job).map(a => a.label), ["Convert"], "its buttons go with the Converted");
 });
 
 test("card: the renderer takes the lock, the buttons and the reset from display.js", () => {
@@ -713,13 +734,13 @@ test("card: the renderer takes the lock, the buttons and the reset from display.
     // a Convert Again it wires, and no lock or reset of its own beside them.
     const renderer = stripSource(fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8"));
     assert.match(renderer, /function isLocked\(job\) \{\s*return display\.isLocked\(job, inFlight\);\s*\}/);
-    assert.match(renderer, /display\.cardActions\(job\)\.map\(/);
-    for (const id of ["cancel", "reveal", "retry", "convertAgain"]) {
+    assert.match(renderer, /const wanted = display\.cardActions\(job, inFlight\);/);
+    for (const id of ["convert", "cancel", "reveal", "retry", "convertAgain"]) {
         assert.match(renderer, new RegExp(`\\b${id}: \\(\\) =>`), `the card wires ${id}`);
     }
-    assert.match(renderer, /convertAgain: \(\) => \{\s*display\.reopen\(job\);/);
+    assert.match(renderer, /convertAgain: \(\) => \{\s*reopenJob\(job\);/);
     assert.equal(renderer.match(/job\.status = "pending"/g)?.length ?? 0, 1,
-        "only startConversion sets a card pending itself; every reset is display.reopen()");
+        "only convertJobs sets a card pending itself; every reset is display.reopen()");
 });
 
 // ---------------------------------------------------------------------------
@@ -777,10 +798,29 @@ test("convert: the bar's words describe the run while it runs, and every card on
     assert.equal(d.barSummary(jobs, run, false), "2 Files Converted · 1 Failed");
 });
 
+/** As much of an element as a card's buttons and the frame need. */
+class FakeElement {
+    constructor() {
+        this.children = [];
+        this.dataset = {};
+        this.heard = [];
+        const classes = this.classes = new Set();
+        this.classList = { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) };
+    }
+    get hidden() { return this.classes.has("d-none"); }
+    addEventListener(_type, fn) { this.heard.push(fn); }
+    replaceChildren(...children) { this.children = children; }
+    contains(other) { return this.children.includes(other); }
+    querySelector() { return this.children.find((c) => !c.disabled) ?? null; }
+    focus() { FakeElement.focused = this; }
+    click() { if (!this.disabled) for (const fn of this.heard) fn({ stopPropagation() {} }); }
+}
+
 /**
  * Convert's own functions from renderer.js, run here on a list of jobs with
- * the page left out: `bar` is what the action bar was last given, and each
- * api.runJob() waits in `sent` until it's finished by hand.
+ * the page left out: `bar` is what the action bar was last given, each card
+ * has its real buttons, and each api.runJob() waits in `sent` until it's
+ * finished by hand.
  */
 function convertHarness(statuses) {
     const renderer = fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8").replace(/\r\n/g, "\n");
@@ -788,37 +828,189 @@ function convertHarness(statuses) {
     const line = (start) => renderer.split("\n").find((text) => text.startsWith(start));
     const handler = (name) => renderer.match(new RegExp(`\\n(api\\.${name}\\([^]*?\\n\\}\\);)`))[1];
     const format = require("@diamonddigitaldev/electron-kit/format");
+    const parts = {};
+    const cards = {};
+    const calls = { sent: [], cancelled: [], cancelledAll: 0 };
     const context = vm.createContext({
-        display: d, kit: { format, ui: { toast() {} } }, sent: new Map(),
+        display: d, kit: { format, ui: { toast() {} } }, sent: new Map(), probes: new Map(), calls,
         FRAME_CONFIRM_THRESHOLD: 1000, FORMATS: { aliases: {}, conversionMap: { wav: { type: "audio" } } },
         p: path.posix, statuses,
+        $: (id) => (parts[id] ??= new FakeElement()),
+        cardOf: (id) => (cards[id] ??= (() => {
+            const actions = new FakeElement(), target = new FakeElement();
+            return { actions, target, querySelector: (s) => (s === ".card-actions" ? actions : target) };
+        })()),
+        document: { createElement: () => new FakeElement(), get activeElement() { return FakeElement.focused; } },
     });
     vm.runInContext(`
         let jobs = statuses.map((status, i) => ({ id: String(i), filePath: i + ".wav", targetExt: "mp3", status, progress: 0 }));
-        let selection = new Set(), converting = false, inFlight = new Set(), lastRun = [], bar = null, made = 0;
+        let selection = new Set(), converting = false, inFlight = new Set(), lastRun = [], runListed = "", bar = null, made = 0;
         let joinRunning = null, joinProgress = null;
         const actionBar = { update: (state) => { bar = state; } };
         const main = {};
         const api = {
-            runJob: ({ id }) => new Promise((done) => sent.set(id, () => done({ status: "done" }))),
+            runJob: (spec) => {
+                calls.sent.push(spec);
+                return new Promise((done, fail) => sent.set(spec.id, { done, fail }));
+            },
+            probeFile: (file) => new Promise((done, fail) => probes.set(file, { done, fail })),
+            cancelJob: (id) => calls.cancelled.push(id),
             onJobProgress: (heard) => { main.progress = heard; },
             onJobStatus: (heard) => { main.status = heard; },
         };
         const orderedIds = () => jobs.map((j) => j.id);
         const samePath = (a, b) => a === b, generateId = () => "new" + made++;
         const frameCountOf = () => 0, withMirrorRoot = () => ({});
-        const probeNewJobs = () => {}, lockBulkControls = () => {}, announce = () => {};
-        const updateCard = () => renderActionBar(), render = () => renderActionBar();
-        ${["addFiles", "removeJobs", "renderActionBar", "startConversion", "applyResult"].map(fn).join("\n")}
+        const lockBulkControls = () => {}, announce = () => {};
+        const updateCard = (job) => { if (jobs.includes(job)) renderCardActions(cardOf(job.id), job); renderActionBar(); };
+        const render = () => { renderFrame(); for (const job of jobs) renderCardActions(cardOf(job.id), job); renderActionBar(); };
+        ${["addFiles", "probeNewJobs", "removeJobs", "reopenJob", "renderFrame", "renderCardActions", "makeAction", "renderActionBar",
+            "startConversion", "convertJobs", "applyResult"].map(fn).join("\n")}
         ${line("const findJob = ")}
         ${["onJobProgress", "onJobStatus"].map(handler).join("\n")}
+        render();
     `, context);
+    const settle = () => new Promise(setImmediate);
     return {
         do: (code) => vm.runInContext(code, context),
         bar: () => vm.runInContext("bar", context),
-        finish: async (...ids) => { for (const id of ids) context.sent.get(id)(); await new Promise(setImmediate); },
+        barShown: () => !parts["action-bar"].hidden,
+        calls,
+        buttons: (id) => cards[id].actions.children.map((b) => b.textContent),
+        button: (id, label) => cards[id].actions.children.find((b) => b.textContent === label),
+        press: (id, label) => cards[id].actions.children.find((b) => b.textContent === label).click(),
+        probed: async (file, meta) => { context.probes.get(file).done(meta); await settle(); },
+        finish: async (...ids) => { for (const id of ids) context.sent.get(id).done({ status: "done" }); await settle(); },
+        end: async (id, status) => { context.sent.get(id).done({ status }); await settle(); },
+        throws: async (id) => { context.sent.get(id).fail(new Error("gone")); await settle(); },
     };
 }
+
+test("card: its Convert converts that file alone, and its Cancel stops that file alone", async () => {
+    const h = convertHarness(["pending", "pending", "pending"]);
+    h.press("1", "Convert");
+    assert.deepEqual(h.calls.sent.map((s) => s.id), ["1"]);
+    assert.deepEqual([h.buttons("0"), h.buttons("1"), h.buttons("2")], [["Convert"], ["Cancel"], ["Convert"]]);
+    h.press("2", "Convert");
+    h.press("1", "Cancel");
+    assert.deepEqual(h.calls.cancelled, ["1"]);
+    await h.end("1", "cancelled");
+    assert.deepEqual([h.buttons("1"), h.buttons("2")], [["Retry"], ["Cancel"]]);
+});
+
+test("card: Retry goes back to Ready, and Convert runs it again", async () => {
+    const h = convertHarness(["pending", "pending"]);
+    h.press("0", "Convert");
+    await h.end("0", "error");
+    h.press("0", "Retry");
+    assert.equal(h.calls.sent.length, 1, "Retry sends nothing itself, as Dropgate's");
+    assert.deepEqual(h.buttons("0"), ["Convert"]);
+    assert.equal(h.bar().summary, "2 files queued");
+    assert.equal(h.bar().percent, 0);
+    h.press("0", "Convert");
+    assert.deepEqual(h.calls.sent.map((s) => s.id), ["0", "0"]);
+});
+
+test("card: the keyboard's focus follows the button as it changes", () => {
+    const h = convertHarness(["pending"]);
+    h.button("0", "Convert").focus();
+    h.press("0", "Convert");
+    assert.equal(FakeElement.focused, h.button("0", "Cancel"));
+});
+
+test("convert: a card's run and the bar's overlap, and no file is sent twice", async () => {
+    const h = convertHarness(["pending", "pending", "pending"]);
+    h.press("0", "Convert");
+    assert.equal(h.bar().running, false, "the bar can still run the rest");
+    assert.equal(h.bar().summary, "Converting 1 file…");
+    assert.equal(h.bar().canClear, false);
+    h.do(`selection = new Set(["0", "1"]); renderActionBar();`);
+    assert.equal(h.bar().runLabel, "Convert 1 Selected", "the one under way isn't counted");
+    h.do(`selection = new Set(["0"]); renderActionBar();`);
+    assert.deepEqual([h.bar().runLabel, h.bar().canRun], ["Convert Selected", false]);
+
+    h.do(`selection = new Set(); startConversion(); convertJobs([jobs[0], jobs[1]]);`);
+    assert.deepEqual(h.calls.sent.map((s) => s.id), ["0", "1", "2"]);
+    assert.notEqual(h.calls.sent[0].batch, h.calls.sent[1].batch, "each run is its own batch");
+    assert.equal(h.calls.sent[1].batch, h.calls.sent[2].batch);
+    assert.equal(h.bar().running, true);
+    assert.equal(h.bar().summary, "Converting 3 files…");
+
+    // The bar's run ends first: its button is Convert again, and the card's file is still counted.
+    await h.finish("1", "2");
+    assert.equal(h.bar().running, false);
+    assert.equal(h.bar().summary, "2 Files Converted");
+    assert.equal(h.bar().percent, 67);
+    assert.equal(h.bar().canClear, false);
+    await h.finish("0");
+    assert.equal(h.bar().summary, "3 Files Converted");
+    assert.equal(h.bar().percent, 100);
+    assert.equal(h.bar().canClear, true);
+});
+
+test("convert: a card sent back to Ready mid-run leaves the run, so the bar still ends full", async () => {
+    const h = convertHarness(["pending", "pending"]);
+    h.do("startConversion();");
+    await h.end("0", "cancelled");
+    h.press("0", "Retry");
+    assert.equal(h.bar().summary, "Converting 1 file…");
+    await h.finish("1");
+    assert.equal(h.bar().percent, 100);
+});
+
+test("convert: removing every card leaves the bar and its Cancel until the files are done", async () => {
+    for (const start of ["startConversion();", "convertJobs([jobs[0]]); convertJobs([jobs[1]]);"]) {
+        const h = convertHarness(["pending", "pending"]);
+        h.do(`${start} removeJobs(["0", "1"]);`);
+        assert.equal(h.barShown(), true, start);
+        assert.equal(h.bar().running, true, "with no card left, the bar's Cancel is the only one");
+        assert.equal(h.bar().summary, "Converting 2 files…");
+        await h.finish("0");
+        assert.equal(h.barShown(), true);
+        await h.finish("1");
+        assert.equal(h.barShown(), false, "nothing left to say");
+        assert.equal(h.bar().running, false);
+    }
+});
+
+test("convert: a file removed while it converts and added again gets its card back, not a second run", async () => {
+    const h = convertHarness(["pending", "pending"]);
+    h.press("0", "Convert");
+    h.do(`removeJobs(["0"]); addFiles(["0.wav"]);`);
+    assert.deepEqual(h.do("jobs.map(j => j.id).join()"), "1,0", "a new card could be converted onto the same output");
+    assert.deepEqual(h.buttons("0"), ["Cancel"]);
+    h.do("startConversion();");
+    assert.deepEqual(h.calls.sent.map((s) => s.id), ["0", "1"]);
+    await h.finish("0", "1");
+    assert.deepEqual(h.buttons("0"), ["Convert Again"]);
+
+    // Once it's over, the file is added as new.
+    h.do(`removeJobs(["0"]); addFiles(["0.wav"]);`);
+    assert.equal(h.do("jobs.at(-1).id"), "new2");
+});
+
+test("convert: a card that comes back is as it was, with what was read while it was gone", async () => {
+    const h = convertHarness(["pending"]);
+    h.do(`jobs[0].meta = null; jobs[0].mirrorRoot = "/music"; probeNewJobs();`);
+    h.press("0", "Convert");
+    h.do(`removeJobs(["0"]);`);
+    await h.probed("0.wav", { ok: true, durationSec: 4 });
+    // Added on its own, a file comes with its own folder as the root.
+    h.do(`addFiles(["0.wav"], "/music/2023");`);
+    assert.equal(h.do("jobs[0].meta.durationSec"), 4, "it read \"Reading…\" for good");
+    assert.equal(h.do("jobs[0].mirrorRoot"), "/music", "mirrored from the narrower folder, it would land flat");
+});
+
+test("convert: a file that couldn't be sent has failed, and isn't left converting", async () => {
+    const h = convertHarness(["pending", "pending"]);
+    h.do("startConversion();");
+    await h.throws("0");
+    assert.deepEqual([h.buttons("0"), h.buttons("1")], [["Retry"], ["Cancel"]]);
+    assert.equal(h.bar().running, true, "the other one still is");
+    await h.finish("1");
+    assert.equal(h.do("inFlight.size"), 0);
+    assert.equal(h.bar().running, false);
+});
 
 test("convert: cards removed while they convert are still counted, and the bar isn't left full of them", async () => {
     // Looked up in the cards still listed, a run of removed ones read "Converting 0 files…".
@@ -858,12 +1050,12 @@ test("convert: a run of the selection ends full, until files are added, during i
 
 test("convert: the renderer runs, enables and labels Convert from the same scope", () => {
     const renderer = stripSource(fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8"));
-    const start = renderer.slice(renderer.indexOf("async function startConversion()"));
-    assert.match(start, /^async function startConversion\(\) \{\s*const runnable = display\.runScope\(jobs, selection\);/,
+    const start = renderer.slice(renderer.indexOf("function startConversion()"));
+    assert.match(start, /^function startConversion\(\) \{\s*return convertJobs\(display\.runScope\(jobs, selection, inFlight\), \{ fromBar: true \}\);/,
         "Convert runs the selection's cards, or every card with none selected");
-    assert.match(renderer, /canRun: display\.runScope\(jobs, selection\)\.length > 0,/);
-    assert.match(renderer, /runLabel: display\.runLabel\(jobs, selection\),/);
-    assert.match(renderer, /const summary = display\.barSummary\(jobs, lastRun, converting\);/);
+    assert.match(renderer, /canRun: display\.runScope\(jobs, selection, inFlight\)\.length > 0,/);
+    assert.match(renderer, /runLabel: display\.runLabel\(jobs, selection, inFlight\),/);
+    assert.match(renderer, /const summary = display\.barSummary\(jobs, lastRun, active\);/);
     assert.match(renderer, /percent: display\.overallProgress\(lastRun\.length > 0 \? lastRun : jobs\),/);
     const selectionRender = renderer.slice(renderer.indexOf("function renderSelection()"), renderer.indexOf("function lockBulkControls()"));
     assert.match(selectionRender, /renderActionBar\(\);/, "the label follows every change of selection");

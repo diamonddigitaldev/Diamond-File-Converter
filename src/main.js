@@ -8,6 +8,7 @@ const { APP_NAME, IPC, WINDOW, SETTINGS_DEFAULTS, LEGACY_STORE_KEYS,
 const formats = require("./core/formats");
 const { createJob, createJoinJob, validateJob, validateJoin, defaultModeFor, STATUS } = require("./core/job");
 const { JobRunner, defaultConcurrency } = require("./core/runner");
+const { Batches } = require("./core/batches");
 const { buildArgs } = require("./core/ffmpeg-args");
 const probe = require("./core/probe");
 const paths = require("./core/paths");
@@ -169,56 +170,12 @@ function getRunner() {
     return runner;
 }
 
-// The two answers that belong to a whole batch rather than to one file: a
-// choice to apply to the rest of it, and the abort that ends it.
-//
-// A batch is one press of Convert — the renderer submits every card at once
-// and awaits them together — and the runner cannot be asked where one ends.
-// It goes idle between two files of the same batch whenever the later one is
-// still being probed, and start() clears its own _cancelledAll on the way back
-// in. Scoping this state to the runner's idle therefore threw it away mid-batch:
-// an abort answered on the first dialog was forgotten, and the next file to
-// arrive opened a dialog of its own for a run the user had already stopped.
-//
-// Counting the job:run calls that have not returned yet bounds the batch
-// properly, because the file being prompted about is itself one of them — the
-// count cannot reach zero while a prompt is open.
-let conflictChoiceForBatch = null;
-let conflictAbort = false;
-let jobsInFlight = 0;
-
-/** Run one submitted job as part of the batch it arrived with. */
-async function withBatchJob(work) {
-    if (jobsInFlight === 0) {
-        conflictChoiceForBatch = null;
-        conflictAbort = false;
-    }
-    jobsInFlight++;
-    try {
-        return await work();
-    } finally {
-        jobsInFlight--;
-    }
-}
-
-// Serialises the output-exists prompts so only one is ever open.
-let conflictPromptChain = Promise.resolve();
-
-/** Turn a chosen action into the result the runner expects. */
-function applyConflictChoice(choice, candidatePath, isDirectory) {
-    if (choice === "cancel") return { action: "cancel" };
-    // The runner has always known how to settle a job as Skipped — it is what
-    // the per-card "Skip the file" policy resolves to — but nothing ever
-    // answered the prompt with it, so choosing not to convert one file left the
-    // card reading Cancelled instead. Same status vocabulary, now reachable
-    // from the dialog too.
-    if (choice === "skip") return { action: "skip" };
-    if (choice === "overwrite") return { action: "write", outputPath: candidatePath };
-    return {
-        action: "write",
-        outputPath: isDirectory ? paths.getUniqueDirPath(candidatePath) : paths.getUniquePath(candidatePath),
-    };
-}
+// What was submitted together, and the answers that belong to all of it: each
+// batch's own (core/batches.js), so cancelling one leaves the others running.
+const batches = new Batches({
+    cancelInRunner: (jobId) => getRunner().cancel(jobId),
+    ask: askPage,
+});
 
 /**
  * The output-exists prompt: "File Already Exists", asked in the page, as a
@@ -232,21 +189,8 @@ function applyConflictChoice(choice, candidatePath, isDirectory) {
  * to answer once for the whole batch, converting fifty files into a folder
  * that already has them would mean fifty prompts.
  */
-async function resolveConflict(job, candidatePath) {
-    const isDirectory = formats.producesDirectory(job.mode);
-
-    // Prompts are serialised, one at a time. The concurrency pool brings
-    // several jobs here at once, and each used to read conflictChoiceForBatch
-    // (still null) and open its own prompt *before* the first answer came
-    // back — so ticking "apply to all remaining" had no effect on the prompts
-    // already queued behind it, and the user was asked again for every file.
-    // Chaining means each prompt re-reads the batch choice after the previous
-    // one has settled.
-    const mine = conflictPromptChain.then(
-        () => promptForConflict(candidatePath, isDirectory)
-    );
-    conflictPromptChain = mine.then(() => {}, () => {});
-    return mine;
+function resolveConflict(job, candidatePath) {
+    return batches.resolveConflict(job, candidatePath, formats.producesDirectory(job.mode));
 }
 
 // The prompts the page has been asked and hasn't answered: id -> resolve.
@@ -282,40 +226,6 @@ kit.ipc.handle(IPC.CONFLICT_ANSWER, (_event, id, answer) => {
     resolve({ choice, all: answer?.all === true });
     return true;
 });
-
-/** The prompt itself. Only ever called one at a time, via resolveConflict. */
-async function promptForConflict(candidatePath, isDirectory) {
-    // Cancel All ends the batch, not just the file it was answered on. The
-    // prompts behind this one were chained before the abort and are already
-    // past the runner's own cancelled check, so without this each of them
-    // still opened a prompt of its own — six colliding files meant six presses
-    // of a button labelled All. Escape and dismissing it arrive here too, as
-    // Cancel All.
-    if (conflictAbort) return { action: "cancel" };
-
-    if (conflictChoiceForBatch) {
-        return applyConflictChoice(conflictChoiceForBatch, candidatePath, isDirectory);
-    }
-
-    const { choice, all } = await askPage(candidatePath, isDirectory);
-
-    // Cancelling the run is a decision about the batch, not about this file, so
-    // it is answered here rather than in applyConflictChoice. It is not kept as
-    // the batch *choice* — there is nothing left to apply one to — but it is
-    // kept as the batch's abort, which is what stops the prompts already chained
-    // behind this one from ever being shown. This job is not settled here
-    // either: the runner re-reads _cancelledAll before it looks at the answer,
-    // and finishes it as Cancelled on the way past.
-    if (choice === "cancelAll") {
-        conflictAbort = true;
-        if (runner) runner.cancelAll();
-        return { action: "cancel" };
-    }
-
-    if (all) conflictChoiceForBatch = choice;
-
-    return applyConflictChoice(choice, candidatePath, isDirectory);
-}
 
 /**
  * Run one job to completion. The runner supports a full concurrency pool; this
@@ -384,6 +294,9 @@ async function runSubmittedJob(spec) {
         return { jobId: job.id, status: STATUS.ERROR, error: validation.errors[0] };
     }
 
+    // Cancelled while its details were being read: the runner never had it.
+    if (batches.isCancelled(job.id)) return { jobId: job.id, status: STATUS.CANCELLED };
+
     const result = await runJobToCompletion(job);
 
     // Failures are reported on the card and in a toast, not as a blocking
@@ -396,7 +309,7 @@ async function runSubmittedJob(spec) {
     return result;
 }
 
-kit.ipc.handle(IPC.JOB_RUN, (_event, spec) => withBatchJob(() => runSubmittedJob(spec)));
+kit.ipc.handle(IPC.JOB_RUN, (_event, { batch, ...spec }) => batches.run(batch ?? spec.id, spec.id, () => runSubmittedJob(spec)));
 
 async function runSubmittedJoin(spec) {
     const settings = appSettings();
@@ -422,12 +335,13 @@ async function runSubmittedJoin(spec) {
     return result;
 }
 
-kit.ipc.handle(IPC.JOIN_RUN, (_event, spec) => withBatchJob(() => runSubmittedJoin(spec)));
+kit.ipc.handle(IPC.JOIN_RUN, (_event, spec) => batches.run(spec.id, spec.id, () => runSubmittedJoin(spec)));
 
-kit.ipc.handle(IPC.JOB_CANCEL, (_event, jobId) => getRunner().cancel(jobId));
-// The footer button, reachable only when no prompt is open — but it aborts the
-// same batch, so it records it the same way.
-kit.ipc.handle(IPC.QUEUE_CANCEL_ALL, () => { conflictAbort = true; getRunner().cancelAll(); });
+kit.ipc.handle(IPC.JOB_CANCEL, (_event, jobId) => batches.cancelJob(jobId));
+// The footer's Cancel stops everything under way. Not the runner's cancelAll():
+// that cancels whatever it's given until it goes idle, so a card started while
+// the last FFmpeg was still closing was cancelled too.
+kit.ipc.handle(IPC.QUEUE_CANCEL_ALL, () => batches.cancelAll());
 kit.ipc.handle(IPC.QUEUE_SET_CONCURRENCY, (_event, n) => {
     getRunner().setConcurrency(n);
     kit.settings.set({ concurrency: n });

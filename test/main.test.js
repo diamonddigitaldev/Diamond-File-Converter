@@ -269,33 +269,28 @@ test("conflict: \"File Already Exists\" is asked in the page, and carries the ab
         "main asks the page, with the file's name only");
     assert.match(renderer, /title: "File Already Exists",[\s\S]*?choices: \[\s*\{ value: "cancelAll", label: "Cancel All" \},\s*\{ value: "skip", label: "Skip This File" \},\s*\{ value: "overwrite", label: "Overwrite" \},\s*\{ value: "unique", label: "Save as New" \},\s*\],\s*cancel: "cancelAll",\s*defaultChoice: "unique",\s*applyToAll: true,/,
         "the prompt must offer a whole-run abort as well as a per-file answer, with Save as New the safe default");
-    assert.match(main, /if \(runner\) runner\.cancelAll\(\);/,
-        "Cancel All must actually reach the runner");
-    assert.match(main, /if \(choice === "skip"\) return \{ action: "skip" \};/,
+    const { applyConflictChoice } = require("../src/core/batches");
+    assert.deepEqual(applyConflictChoice("skip", "C:\\out\\a.mp4", false), { action: "skip" },
         "Skip must settle the card as Skipped, which the runner already knows how to do");
 });
 
 test("conflict: Cancel All ends the run, not just the file it was answered on", () => {
-    // Re-QA found the button above still declining one file at a time. Two
-    // holes, both about where a batch ends: the prompts behind the answered one
-    // were chained before the abort and so were already past the runner's own
-    // cancelled check, and the runner clears that check on its next start() —
-    // which happens whenever a batch goes idle waiting for a later file to
-    // finish probing. Both let a fresh dialog open for a run already stopped.
+    // What it ends, and that no prompt behind it is shown, is tested for real
+    // in test/batches.test.js. This holds main.js to those batches.
     //
-    // Escape is not a separate path to fix: the prompt's cancel choice is
-    // Cancel All, so it lands on the same branch.
+    // Escape is not a separate path: the prompt's cancel choice is Cancel All,
+    // so it lands on the same branch.
     const main = fs.readFileSync(path.join(__dirname, "..", "src", "main.js"), "utf8");
     const renderer = fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8");
 
-    assert.match(main, /if \(conflictAbort\) return \{ action: "cancel" \};/,
-        "no dialog may open for a batch that has already been aborted");
-    assert.match(main, /conflictAbort = true;\s+if \(runner\) runner\.cancelAll\(\);/,
-        "answering Cancel All must record the abort as well as tell the runner");
-    assert.match(main, /jobsInFlight === 0/,
-        "the batch is bounded by the job:run calls still outstanding, not by the runner going idle");
-    assert.ok(!/runner\.on\("idle",[^)]*conflictChoiceForBatch/.test(main),
-        "batch state cannot be scoped to idle: a batch outlives an idle whenever a later file is still being probed");
+    assert.match(main, /new Batches\(\{\s*cancelInRunner: \(jobId\) => getRunner\(\)\.cancel\(jobId\),\s*ask: askPage,\s*\}\)/);
+    assert.match(main, /return batches\.resolveConflict\(job, candidatePath, /);
+    assert.match(main, /IPC\.JOB_RUN, \(_event, \{ batch, \.\.\.spec \}\) => batches\.run\(batch \?\? spec\.id, spec\.id, /,
+        "each run of the page's is a batch of its own");
+    assert.match(main, /IPC\.JOB_CANCEL, \(_event, jobId\) => batches\.cancelJob\(jobId\)\)/);
+    assert.match(main, /IPC\.QUEUE_CANCEL_ALL, \(\) => batches\.cancelAll\(\)\)/);
+    assert.match(main, /await probe\.probe\(job\.inputPath\);[^]*?if \(batches\.isCancelled\(job\.id\)\) return [^;]+;\s*const result = await runJobToCompletion\(job\);/,
+        "a file cancelled while it was being probed must not be handed to the runner");
     assert.match(renderer, /cancel: "cancelAll",/,
         "Escape must resolve to Cancel All, which is what the checklist promises it does");
     assert.match(main, /CONFLICT_CHOICES\.includes\(answer\?\.choice\) \? answer\.choice : "cancelAll"/,

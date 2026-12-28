@@ -171,6 +171,17 @@ test("the kit's action bar can change Convert's words, so \"Convert 2 Selected\"
         "update DFC's electron-kit to a version whose actionBar().update() takes runLabel");
 });
 
+test("the bulk bar keeps its words on one line each, and wraps instead", () => {
+    // At 880x600, the smallest window, "2 selected", "Convert selected to" and
+    // "Bulk Edit" each broke over two lines.
+    const css = read("styles.css").replace(/\r\n/g, "\n");
+    assert.match(css, /\n\.bulk-bar \{\n    display: flex;\n    flex-wrap: wrap;/);
+    assert.match(css, /\.bulk-bar label,\n\.bulk-bar \.btn,\n#bulk-count \{\n    white-space: nowrap;/);
+    const bar = read("index.html").match(/<div id="bulk-bar"[^]*?\n        <\/div>/)[0];
+    assert.match(bar, /class="bulk-space"[^]*class="bulk-actions"/, "the spacer goes before the buttons");
+    assert.ok(!/ms-auto/.test(bar), "an auto margin would carry wrapped buttons to the right of their own line");
+});
+
 test("the Title Case slips DESIGN.md lists are fixed: buttons and titles are Title Case", () => {
     const text = read("renderer.js") + read("index.html");
     for (const slip of ["Bulk edit", "Add more", "Write them", "Show in folder", "Open folder", "Show them", "Advanced options", "That is a lot of images", "Folder options"]) {
@@ -180,8 +191,8 @@ test("the Title Case slips DESIGN.md lists are fixed: buttons and titles are Tit
 
 test("what Restart Now asks about is cleared however a conversion or a join ends, a throw included", () => {
     const renderer = read("renderer.js");
-    assert.match(renderer, /busy: \(\) => \(converting \? "A conversion is running\." : joinRunning \? "A join is running\." : null\)/);
-    assert.match(renderer, /\} finally \{\r?\n\s+converting = false;/);
+    assert.match(renderer, /busy: \(\) => \(inFlight\.size > 0 \? "A conversion is running\." : joinRunning \? "A join is running\." : null\)/);
+    assert.match(renderer, /\} finally \{\r?\n\s+if \(fromBar\) converting = false;/);
     assert.match(renderer, /\} finally \{\r?\n\s+joinRunning = null;/);
 });
 
