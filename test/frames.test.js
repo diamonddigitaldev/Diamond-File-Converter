@@ -80,7 +80,10 @@ const CLIPS = {
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000"] },
     // So unevenly timed that it states the rate of its clock, 90,000, and
     // ffmpeg goes by its average instead. A second's hold every 45 frames.
-    "clocked.mp4": { rate: "25", fps: 19.4, codec: ["-vf", "settb=1/90000,setpts='(N/25+floor(N/45)+mod(N*N*37+N*1009,2311)/90000)/TB'",
+    "clocked.mp4": { rate: "25", fps: 19.4, tickRate: 90000, codec: ["-vf", "settb=1/90000,setpts='(N/25+floor(N/45)+mod(N*N*37+N*1009,2311)/90000)/TB'",
+        "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000"] },
+    // Twelve frames at 240 a second, then a hold, over and over.
+    "rushed.mp4": { rate: "25", fps: 13, tickRate: 240, codec: ["-vf", "settb=1/90000,setpts='(N/240+floor(N/12)*0.93)/TB'",
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000"] },
     // Stiller: a short burst, then a frame every eight seconds or so.
     "sparse.mp4": { rate: "25", fps: 0.6, codec: ["-frames:v", "20", "-vf", "settb=1/90000,setpts='if(lt(N,15),N*0.04,0.6+(N-15)*7.8)/TB'",
@@ -96,10 +99,10 @@ function clip(name) {
 }
 
 async function make(name) {
-    const { rate, codec, fps, duration } = CLIPS[name];
+    const { rate, codec, fps, tickRate, duration } = CLIPS[name];
     const file = path.join(dir, name);
     await run(["-f", "rawvideo", "-pix_fmt", "gray", "-s", `${WIDTH}x${HEIGHT}`, "-r", rate, "-i", "-", ...codec, file], numbered());
-    return { inputPath: file, fps, duration: duration ?? await lengthOf(file) };
+    return { inputPath: file, fps, tickRate, duration: duration ?? await lengthOf(file) };
 }
 
 async function lengthOf(file) {
@@ -128,7 +131,7 @@ async function exported(source, trim, { targetExt = "mkv", mode, video } = {}) {
     const outputPath = mode === "frames" ? out : `${out}.${targetExt}`;
     if (mode === "frames") fs.mkdirSync(out);
     const job = createJob({ inputPath: source.inputPath, targetExt, trim, ...(mode ? { mode } : {}), ...(video ? { video } : {}) });
-    job.inputMeta = { duration: source.duration, video: { fps: source.fps } };
+    job.inputMeta = { duration: source.duration, video: { fps: source.fps, tickRate: source.tickRate } };
     await readKeptEnds(ffmpeg, job);
     const result = await runToEnd(buildArgs(job, { outputPath, progress: false }));
     assert.equal(result.status, 0, result.stderr.slice(-400));
@@ -150,9 +153,8 @@ const TRIMS = [
 // Each waits on ffmpeg, so a few at a time.
 test.describe("frames", { concurrency: 4 }, () => {
 
-// Too few frames to trim between in one. ffmpeg writes the other at its average
-// rate, trimmed or not, which leaves out frames wherever they come faster.
-for (const name of Object.keys(CLIPS).filter(n => n !== "sparse.mp4" && n !== "clocked.mp4")) {
+// Not the two whose pictures hold for most of each second: some of these trims would fall inside a hold.
+for (const name of Object.keys(CLIPS).filter(n => n !== "sparse.mp4" && n !== "rushed.mp4")) {
     test(`${name}, the frames shown are the first and last in the file`, { skip }, async () => {
         const source = await clip(name);
         for (const [i, trim] of TRIMS.entries()) {
@@ -333,6 +335,20 @@ test("a held ending keeps its length whatever rate the source states", { skip },
     }
     assert.deepEqual(short, []);
 });
+
+for (const name of ["clocked.mp4", "rushed.mp4"]) {
+    test(`${name}, every frame is kept in every format, whole or trimmed`, { skip }, async () => {
+        const source = await clip(name);
+        const all = Array.from({ length: COUNT }, (_, i) => i);
+        for (const targetExt of ["mkv", "webm", "mp4", "mov", "flv", "wmv", "avi", "gif"]) {
+            assert.deepEqual(await exported(source, { start: null, end: null }, { targetExt }), all, `${targetExt}, whole`);
+            const trim = { start: 0.4, end: 1.9 };
+            const first = await shown(source, "start", trim), last = await shown(source, "end", trim);
+            const from = await numberOf(first.frames[first.index]), to = await numberOf(last.frames[last.index]);
+            assert.deepEqual(await exported(source, trim, { targetExt }), all.slice(from, to + 1), `${targetExt}, trimmed`);
+        }
+    });
+}
 
 test("a trim with no picture in it is told apart from one with a picture", { skip }, async () => {
     for (const [name, trim, empty] of [

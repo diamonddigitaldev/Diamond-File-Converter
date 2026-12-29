@@ -3244,3 +3244,13 @@ a 4K video.
 - [ ] Add two matching clips. It says "These match". Trim one: it says a clip
       is trimmed, so they'll be re-encoded. Undo the trim: "These match" again.
 - [ ] Look at all of this in light and dark themes.
+
+## Unevenly timed recordings keep every frame (2026-12-29)
+
+Windows' screen recordings and some others state a very high frame rate. They were
+written at their average one, which left frames out.
+
+- [ ] Record a window that's moving with Windows' Game Bar (Win+Alt+R). Convert it
+      to MP4 and to MKV. Both play smoothly, with the sound in step to the end.
+- [ ] Convert it to AVI and WMV. Both play in full.
+- [ ] Trim it, note the last frame shown, and convert to MP4. The file ends on it.

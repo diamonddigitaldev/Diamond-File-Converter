@@ -25,6 +25,12 @@ const NEEDS_YUV420P = new Set(["libx264", "libx265"]);
 // sorting in capture order exactly when there are enough frames to care.
 const FRAME_PATTERN = "frame_%06d";
 const DEFAULT_ASSEMBLE_FPS = 25;
+
+// Ticks a second for frames that keep their own times. It holds every usual
+// rate, and MPEG-4 takes no more than 65,535. An AVI fills each tick with no
+// frame in it with an empty one, so it gets far fewer.
+const FINE_CLOCK = 60000;
+const AVI_CLOCK = 240;
 const DEFAULT_STILL_DURATION = 5; // seconds, for one image looped into a video
 
 /**
@@ -130,6 +136,7 @@ function buildArgs(job, opts = {}) {
         if (codec && NEEDS_YUV420P.has(codec)) {
             args.push("-pix_fmt", "yuv420p");
         }
+        if (keepsTimes(job)) args.push("-fps_mode", "vfr", "-enc_time_base", `1/${packetClock(job)}`);
         // The trim filter ends the picture on its last frame but not how long
         // that one is held, and a still screen can hold a frame for minutes.
         // Where the output's rate is constant ffmpeg repeats it, which -t stops:
@@ -362,13 +369,21 @@ function outputRate(job) {
 }
 
 /**
- * The rate ffmpeg times packets by where frames keep their own times: the one
- * the source states, unless that's so far above its average that ffmpeg goes by
- * the average instead (av_guess_frame_rate()).
+ * Does the source state a rate so far above its average that ffmpeg would write
+ * it at the average (av_guess_frame_rate())? That leaves out every frame that
+ * comes sooner than the average, so each is given its own time instead. Windows'
+ * screen recordings are like this, and most of what's unevenly timed.
  */
-function packetClock(job) {
+function keepsTimes(job) {
     const { fps, tickRate } = job.inputMeta?.video ?? {};
-    return (tickRate > 210 && fps < 70 ? fps : tickRate) || outputRate(job);
+    return tickRate > 210 && fps < 70 && !job.video?.fps && job.mode === formats.MODE.TRANSCODE
+        && formats.getFormat(job.output?.ext)?.kind !== formats.KIND.AUDIO;
+}
+
+/** The rate packets are timed by where frames keep their own times. */
+function packetClock(job) {
+    if (keepsTimes(job)) return job.output.ext === "avi" ? AVI_CLOCK : FINE_CLOCK;
+    return job.inputMeta?.video?.tickRate || outputRate(job);
 }
 
 /** Does this conversion write a picture that was trimmed? Copying one keeps whole stretches, whatever the trim. */
