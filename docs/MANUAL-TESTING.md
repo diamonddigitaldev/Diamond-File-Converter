@@ -3258,3 +3258,4 @@ written at their average one, which left frames out.
       sound in step to the end.
 - [ ] Trim it to start while nothing on screen moves, and convert to MP4. The
       picture is there from the start, with no black.
+- [ ] Convert that same trim to FLV. The picture and sound play in step.
