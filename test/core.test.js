@@ -909,6 +909,26 @@ test("join: mismatched clips are concatenated through one filter, not two", () =
     assert.ok(chain.includes("fps=30"));
 });
 
+test("args: an unevenly timed picture keeps its times where its encoder and container can, and is steady at 60 elsewhere", () => {
+    const timing = (targetExt, video, meta = { fps: 27, tickRate: 240 }) => {
+        const job = createJob({ inputPath: "a.mp4", targetExt, video });
+        job.inputMeta = { ok: true, duration: 10, hasVideo: true, video: meta };
+        const args = buildArgs(job, { outputPath: `out.${targetExt}`, progress: false });
+        const steady = /(?:^|,)fps=(\d+)/.exec(args.includes("-vf") ? valueOf(args, "-vf") : "")?.[1];
+        return args.includes("-enc_time_base") ? `own${steady ?? ""}` : steady ?? "as it was";
+    };
+    for (const ext of ["mp4", "mkv", "webm", "mov", "flv", "gif"]) assert.equal(timing(ext), "own", ext);
+    // At a fine clock these write many times their bitrate, state a false rate,
+    // or, in an AVI, fail on a picture that holds still for minutes.
+    for (const ext of ["avi", "wmv"]) assert.equal(timing(ext), "60", ext);
+    for (const [ext, codec] of [["mp4", "mpeg4"], ["mkv", "mpeg4"], ["mov", "mjpeg"], ["flv", "flv"], ["avi", "libx264"]]) {
+        assert.equal(timing(ext, { codec }), "60", `${codec} in ${ext}`);
+    }
+    assert.equal(timing("avi", { fps: 24 }), "24");
+    assert.equal(timing("mp4", { mode: STREAM_MODE.COPY }), "as it was");
+    for (const ext of ["mp4", "avi"]) assert.equal(timing(ext, {}, { fps: 25, tickRate: 25 }), "as it was", ext);
+});
+
 test("join: an unevenly timed clip brings it up to 60 fps, unless a rate is set or another clip is faster", () => {
     const rateOf = (rates, video) => {
         const { join } = createJoinJob({

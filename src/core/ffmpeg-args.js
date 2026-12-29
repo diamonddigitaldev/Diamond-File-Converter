@@ -26,15 +26,16 @@ const NEEDS_YUV420P = new Set(["libx264", "libx265"]);
 const FRAME_PATTERN = "frame_%06d";
 const DEFAULT_ASSEMBLE_FPS = 25;
 
-// Ticks a second for frames that keep their own times. It holds every usual
-// rate, and MPEG-4 takes no more than 65,535. An AVI fills each tick with no
-// frame in it with an empty one, so it gets far fewer.
+// Ticks a second for frames that keep their own times. It holds every usual rate.
 const FINE_CLOCK = 60000;
-const AVI_CLOCK = 240;
 
-// A join is written at one steady rate, so clips whose frames keep their own
-// times get this many places a second to land in.
-const UNEVEN_JOIN_FPS = 60;
+// The older encoders take the clock for the frame rate, and at a fine one write
+// many times the bitrate asked for. An AVI fills every tick with no frame in it,
+// and a WMV states the clock as its rate. Those, and joins, get a steady rate,
+// with this many places a second for unevenly timed frames to land in.
+const TIMED_CODECS = new Set(["libx264", "libx265", "libvpx", "libvpx-vp9", "libsvtav1", "prores_ks"]);
+const STEADY_CONTAINERS = new Set(["avi", "wmv"]);
+const STEADY_FPS = 60;
 const DEFAULT_STILL_DURATION = 5; // seconds, for one image looped into a video
 
 /**
@@ -315,7 +316,7 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
     const width = spec.output?.video?.width ?? largest(clips, c => c.width);
     const height = spec.output?.video?.height ?? largest(clips, c => c.height);
     const fps = spec.output?.video?.fps
-        ?? largest([...clips, ...(clips.some(unevenlyTimed) ? [{ fps: UNEVEN_JOIN_FPS }] : [])], c => c.fps)
+        ?? largest([...clips, ...(clips.some(unevenlyTimed) ? [{ fps: STEADY_FPS }] : [])], c => c.fps)
         ?? DEFAULT_ASSEMBLE_FPS;
     const rate = spec.output?.audio?.sampleRate ?? largest(clips, c => c.sampleRate) ?? 48000;
 
@@ -371,7 +372,7 @@ function trimFilter(span) {
  */
 function outputRate(job) {
     const { fps, tickRate } = job.inputMeta?.video ?? {};
-    return job.video?.fps || Math.min(tickRate || Infinity, Math.max(fps || 0, DEFAULT_ASSEMBLE_FPS));
+    return steadyRate(job) || Math.min(tickRate || Infinity, Math.max(fps || 0, DEFAULT_ASSEMBLE_FPS));
 }
 
 /**
@@ -383,15 +384,28 @@ function unevenlyTimed(video) {
     return video?.tickRate > 210 && video.fps < 70;
 }
 
+/** Would this conversion leave frames out, if ffmpeg chose its rate? */
+function losesFrames(job) {
+    return unevenlyTimed(job.inputMeta?.video) && !job.video?.fps && job.mode === formats.MODE.TRANSCODE
+        && (job.video?.mode ?? STREAM_MODE.ENCODE) === STREAM_MODE.ENCODE
+        && formats.getFormat(job.output?.ext)?.kind !== formats.KIND.AUDIO;
+}
+
 /** Is each frame given its own time, so that none is left out? */
 function keepsTimes(job) {
-    return unevenlyTimed(job.inputMeta?.video) && !job.video?.fps && job.mode === formats.MODE.TRANSCODE
-        && formats.getFormat(job.output?.ext)?.kind !== formats.KIND.AUDIO;
+    const target = formats.getFormat(job.output?.ext);
+    return losesFrames(job) && (target.kind === formats.KIND.IMAGE
+        || (TIMED_CODECS.has(job.video?.codec ?? target.defaultVideoCodec) && !STEADY_CONTAINERS.has(target.ext)));
+}
+
+/** The steady rate the picture is put on: the one chosen, or one that's needed. */
+function steadyRate(job) {
+    return job.video?.fps || (losesFrames(job) && !keepsTimes(job) ? STEADY_FPS : null);
 }
 
 /** The rate packets are timed by where frames keep their own times. */
 function packetClock(job) {
-    if (keepsTimes(job)) return job.output.ext === "avi" ? AVI_CLOCK : FINE_CLOCK;
+    if (keepsTimes(job)) return FINE_CLOCK;
     return job.inputMeta?.video?.tickRate || outputRate(job);
 }
 
@@ -407,7 +421,7 @@ function trimsPicture(job) {
 
 /** Does it also put that picture on another frame rate? */
 function evensOut(job) {
-    return Boolean(job.video?.fps) && trimsPicture(job);
+    return Boolean(steadyRate(job)) && trimsPicture(job);
 }
 
 /**
@@ -455,8 +469,9 @@ function buildVideoFilters(job, mode) {
 
     // fps is an input flag for assembly, so only apply it as a filter elsewhere.
     // One frame has no rate, and changing it would only pick another frame.
-    if (job.video?.fps && mode !== formats.MODE.ASSEMBLE && mode !== formats.MODE.THUMBNAIL) {
-        filters.push(...evenOut(job.video.fps, job.trim));
+    const fps = steadyRate(job);
+    if (fps && mode !== formats.MODE.ASSEMBLE && mode !== formats.MODE.THUMBNAIL) {
+        filters.push(...evenOut(fps, job.trim));
     }
 
     if (Array.isArray(job.filters)) {
