@@ -919,6 +919,13 @@ test("args: an unevenly timed picture keeps its times where its encoder and cont
     };
     for (const ext of ["mp4", "mkv", "webm", "mov", "flv"]) assert.equal(timing(ext), "own", ext);
     assert.equal(timing("webp"), "50", "very short frames are shown for longer");
+    const webpEncoder = (video) => {
+        const job = createJob({ inputPath: "a.mp4", targetExt: "webp", mode: "transcode" });
+        job.inputMeta = { duration: 10, hasVideo: true, video };
+        return valueOf(buildArgs(job, { outputPath: "out.webp", progress: false }), "-c:v");
+    };
+    assert.equal(webpEncoder({ fps: 27, tickRate: 240 }), "libwebp_anim", "stores no repeats");
+    assert.equal(webpEncoder({ fps: 25, tickRate: 25 }), "libwebp");
     // At a fine clock these write many times their bitrate, state a false rate,
     // or, in an AVI, fail on a picture that holds still for minutes.
     for (const ext of ["avi", "wmv"]) assert.equal(timing(ext), "60", ext);

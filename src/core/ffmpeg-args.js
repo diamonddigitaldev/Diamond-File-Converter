@@ -131,7 +131,10 @@ function buildArgs(job, opts = {}) {
         args.push("-c:v", "copy");
     } else {
         const codec = job.video?.codec ?? target.defaultVideoCodec;
-        if (codec) args.push("-c:v", codec);
+        // A steady rate repeats frames, and the usual WebP encoder stores each
+        // repeat in full. This one merges them.
+        const merges = codec === "libwebp" && losesFrames(job);
+        if (codec) args.push("-c:v", merges ? "libwebp_anim" : codec);
 
         if (target.kind === formats.KIND.IMAGE) {
             pushImageQuality(args, job, target);
