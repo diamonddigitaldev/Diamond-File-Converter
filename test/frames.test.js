@@ -336,6 +336,34 @@ test("a held ending keeps its length whatever rate the source states", { skip },
     assert.deepEqual(short, []);
 });
 
+test("a trim that starts while a picture is held opens on its first frame at once", { skip }, async () => {
+    const source = await clip("rushed.mp4");
+    // Bursts of twelve start at 0.98 and 1.96. The second trim keeps only the first frame of one.
+    for (const [trim, count] of [[{ start: 0.3, end: 1.5 }, 12], [{ start: 0.3, end: 0.983 }, 1]]) {
+        for (const targetExt of ["mp4", "mov", "mkv", "webm", "flv", "gif"]) {
+            const job = createJob({ inputPath: source.inputPath, targetExt, trim });
+            job.inputMeta = { duration: source.duration, video: { fps: source.fps, tickRate: source.tickRate } };
+            await readKeptEnds(ffmpeg, job);
+            const args = buildArgs(job, { outputPath: path.join(dir, `opens-${exports_++}.${targetExt}`), progress: false });
+            // With sound, or the file would simply start at its first frame.
+            const sound = targetExt === "gif" ? [] : ["-f", "lavfi", "-t", String(trim.end - trim.start), "-i", "anullsrc=r=48000"];
+            args.splice(args.indexOf("-i") + 2, 0, ...sound);
+            const { status, stderr } = await runToEnd(args);
+            assert.equal(status, 0, stderr.slice(-400));
+            assert.equal((await numbersIn(args.at(-1))).length, count, targetExt);
+            // Counted from where the sound starts: an FLV puts both off by the same, and counts that in its length.
+            const info = (await runToEnd(["-i", args.at(-1), "-map", "0:v:0", "-fps_mode", "passthrough", "-vf", "showinfo", "-f", "null", "-"])).stderr;
+            const at = Number(/pts_time:\s*([\d.]+)/.exec(info)[1]);
+            assert.ok(at < 0.05, `${targetExt} opens at ${at}s`);
+            // Without sound, which would give the file its length whatever the picture's.
+            const silent = path.join(dir, `opens-${exports_++}.${targetExt}`);
+            assert.equal((await runToEnd(buildArgs(job, { outputPath: silent, progress: false }))).status, 0);
+            const length = await lengthOf(silent);
+            if (!["gif", "flv"].includes(targetExt)) assert.ok(Math.abs(length - (trim.end - trim.start)) < 0.1, `${targetExt}: ${length}s`);
+        }
+    }
+});
+
 for (const name of ["clocked.mp4", "rushed.mp4"]) {
     test(`${name}, every frame is kept in every format, whole or trimmed`, { skip }, async () => {
         const source = await clip(name);

@@ -3256,3 +3256,5 @@ written at their average one, which left frames out.
 - [ ] Trim it, note the last frame shown, and convert to MP4. The file ends on it.
 - [ ] Join it to another video. The part from the recording plays smoothly, with the
       sound in step to the end.
+- [ ] Trim it to start while nothing on screen moves, and convert to MP4. The
+      picture is there from the start, with no black.
