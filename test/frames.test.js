@@ -364,6 +364,21 @@ test("a trim that starts while a picture is held opens on its first frame at onc
     }
 });
 
+test("an unevenly timed recording's rate reaches the encoder, whole or trimmed", { skip }, async () => {
+    const source = await clip("clocked.mp4");
+    // Encoders share their bits out by it. WebM writes down the one its encoder was given.
+    for (const trim of [{ start: null, end: null }, { start: 0.5, end: 4 }, { start: 0.5, end: null }]) {
+        const job = createJob({ inputPath: source.inputPath, targetExt: "webm", trim });
+        job.inputMeta = { duration: source.duration, video: { fps: source.fps, tickRate: source.tickRate } };
+        await readKeptEnds(ffmpeg, job);
+        const args = buildArgs(job, { outputPath: path.join(dir, `rate-${exports_++}.webm`), progress: false });
+        const { status, stderr } = await runToEnd(args);
+        assert.equal(status, 0, stderr.slice(-400));
+        const fps = Number(/ ([\d.]+) fps/.exec((await runToEnd(["-i", args.at(-1)])).stderr)?.[1]);
+        assert.ok(Math.abs(fps - source.fps) < 3, `${JSON.stringify(trim)}: ${fps} fps`);
+    }
+});
+
 for (const name of ["clocked.mp4", "rushed.mp4"]) {
     test(`${name}, every frame is kept in every format, whole or trimmed`, { skip }, async () => {
         const source = await clip(name);

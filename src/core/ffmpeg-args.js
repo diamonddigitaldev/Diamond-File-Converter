@@ -109,10 +109,6 @@ function buildArgs(job, opts = {}) {
     // follows the same rule, so the last frame shown is the last one written.
     const hasPicture = target.kind !== formats.KIND.AUDIO && mode !== formats.MODE.EXTRACT;
     if (span != null && !copying && hasPicture) videoFilters.unshift(trimFilter(span));
-    // A cut can fall while a picture is held, and the first frame after it be
-    // some way off. It's shown from the start, not after a gap.
-    const opensAtOnce = job.trim?.start > 0 && keepsTimes(job);
-    if (opensAtOnce) videoFilters.push("setpts='PTS*gt(N,0)'");
 
     if (wantsPalette) {
         // A generated palette is the difference between a usable GIF and a
@@ -153,6 +149,7 @@ function buildArgs(job, opts = {}) {
         // evenOut() closes the picture itself, and needs no help that could cost
         // it a frame. Where the rate isn't constant the frame is written once
         // with its length, which is cut.
+        let length = null;
         if (span != null && hasPicture && mode === formats.MODE.TRANSCODE) {
             const { kept } = job.trim;
             const evened = kept && evensOut(job);
@@ -165,9 +162,17 @@ function buildArgs(job, opts = {}) {
             // by half a tick of the clock both were rounded to, and a hair more: a
             // tie goes up, and the time read can be a tick of the source low.
             const tick = 1 / Math.min(packetClock(job), 500);
-            const last = opensAtOnce && kept?.last === kept?.first ? 0 : kept?.last;
-            args.push("-bsf:v", `setts=pts=PTS:dts=DTS:duration=${kept && !evened
-                ? `if(gt(PTS*TB\\,${(last - tick / 2 + 2e-5).toFixed(6)})\\,${upTo(kept.until)}\\,${short})` : short}`);
+            length = kept && !evened
+                ? `if(gt(PTS*TB\\,${(kept.last - tick / 2 + 2e-5).toFixed(6)})\\,${upTo(kept.until)}\\,${short})` : short;
+        }
+        // A cut can fall while a picture is held, and the first frame after it be
+        // some way off. It's shown from the start, not after a gap, and for that
+        // much longer. Moved once it's encoded: ffmpeg 7's setpts filter loses the
+        // frame rate, which the encoders share their bits out by.
+        if (job.trim?.start > 0 && mode === formats.MODE.TRANSCODE && keepsTimes(job)) {
+            args.push("-bsf:v", `setts=pts=PTS*gt(N\\,0):dts=if(N\\,DTS\\,min(DTS\\,0)):duration=${length ?? "DURATION"}+PTS*eq(N\\,0)`);
+        } else if (length) {
+            args.push("-bsf:v", `setts=pts=PTS:dts=DTS:duration=${length}`);
         }
     }
 
