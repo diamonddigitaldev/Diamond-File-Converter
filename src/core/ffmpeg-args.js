@@ -36,6 +36,10 @@ const FINE_CLOCK = 60000;
 const TIMED_CODECS = new Set(["libx264", "libx265", "libvpx", "libvpx-vp9", "libsvtav1", "prores_ks"]);
 const STEADY_CONTAINERS = new Set(["avi", "wmv"]);
 const STEADY_FPS = 60;
+// Anything that shows a GIF or an animated WebP holds a very short frame for a
+// tenth of a second instead, so a quick burst would play in slow motion. This
+// is the fastest a GIF can go.
+const STEADY_IMAGE_FPS = 50;
 const DEFAULT_STILL_DURATION = 5; // seconds, for one image looped into a video
 
 /**
@@ -169,7 +173,7 @@ function buildArgs(job, opts = {}) {
         // some way off. It's shown from the start, not after a gap, and for that
         // much longer. Moved once it's encoded: ffmpeg 7's setpts filter loses the
         // frame rate, which the encoders share their bits out by.
-        if (job.trim?.start > 0 && mode === formats.MODE.TRANSCODE && keepsTimes(job)) {
+        if (job.trim?.start > 0 && hasPicture && mode === formats.MODE.TRANSCODE && !steadyRate(job)) {
             args.push("-bsf:v", `setts=pts=PTS*gt(N\\,0):dts=if(N\\,DTS\\,min(DTS\\,0)):duration=${length ?? "DURATION"}+PTS*eq(N\\,0)`);
         } else if (length) {
             args.push("-bsf:v", `setts=pts=PTS:dts=DTS:duration=${length}`);
@@ -404,13 +408,15 @@ function losesFrames(job) {
 /** Is each frame given its own time, so that none is left out? */
 function keepsTimes(job) {
     const target = formats.getFormat(job.output?.ext);
-    return losesFrames(job) && (target.kind === formats.KIND.IMAGE
-        || (TIMED_CODECS.has(job.video?.codec ?? target.defaultVideoCodec) && !STEADY_CONTAINERS.has(target.ext)));
+    return losesFrames(job) && TIMED_CODECS.has(job.video?.codec ?? target.defaultVideoCodec)
+        && !STEADY_CONTAINERS.has(target.ext);
 }
 
 /** The steady rate the picture is put on: the one chosen, or one that's needed. */
 function steadyRate(job) {
-    return job.video?.fps || (losesFrames(job) && !keepsTimes(job) ? STEADY_FPS : null);
+    if (job.video?.fps) return job.video.fps;
+    if (!losesFrames(job) || keepsTimes(job)) return null;
+    return formats.getFormat(job.output.ext).kind === formats.KIND.IMAGE ? STEADY_IMAGE_FPS : STEADY_FPS;
 }
 
 /** The rate packets are timed by where frames keep their own times. */
@@ -460,14 +466,17 @@ function evenOut(fps, trim) {
     const stop = first + Math.max(several ? 2 : 1, Math.round((kept.until - kept.first) * fps));
     const last = several ? Math.max(first + 1, Math.min(stop - 1, Math.round(kept.last * fps))) : first;
     const at = (tick) => ((tick / fps).toFixed(6));
+    // A cut can fall while a picture is held. The first frame after it is shown
+    // from the start, or the clip would open late or lose that much.
+    const opens = start > 0 ? 0 : first;
     const between = `clip(T,${at(first + 0.51)},${at(last + 0.4)})`;
     // A millisecond's grace, since a container may keep times no finer.
     const ending = `${at(last)}+max(0,T-${kept.last.toFixed(6)})`;
-    const placed = `if(eq(N,0),${at(first)},if(gte(T,${(kept.last - 0.001).toFixed(6)}),${ending},${between}))`;
+    const later = several ? `if(gte(T,${(kept.last - 0.001).toFixed(6)}),${ending},${between})` : ending;
     // Padded before the times are changed: from ffmpeg 7, which Linux has, a
     // stream has no frame rate after that, and padding without one adds nothing.
     return ["settb=AVTB", `tpad=stop_duration=${at(stop - last + 60 * fps)}:stop_mode=clone`,
-        `setpts='(${several ? placed : ending})/TB'`, `fps=${fps}`, `trim=end=${at(stop)}`];
+        `setpts='if(eq(N,0),${at(opens)},${later})/TB'`, `fps=${fps}`, `trim=end=${at(stop)}`];
 }
 
 /** The video filter chain, in application order. */
