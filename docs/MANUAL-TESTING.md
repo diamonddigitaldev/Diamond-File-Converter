@@ -3211,8 +3211,8 @@ a 4K video.
       as the trim.
 - [ ] Do that with a recording that has no sound, to MP4 and to MKV.
 - [ ] Trim a screen recording to a stretch where nothing moves at all, and
-      convert. The card says "Failed: The trim has no picture in it. Make it
-      longer.", and no file is written. In Join, the message names the file.
+      convert. The card says "Failed: This trim has no picture. Extend it.",
+      and no file is written. In Join, the message names the file.
 
 ### The trim itself
 

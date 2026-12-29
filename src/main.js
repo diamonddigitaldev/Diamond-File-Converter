@@ -272,8 +272,8 @@ function readKeptEndsInTurn(job) {
 /** What to say of a trim that would write a file with no picture in it, or none at all. */
 function noPicture(job, inputPath) {
     const error = job.join
-        ? `The trim of ${path.basename(inputPath)} has no picture in it. Make it longer.`
-        : "The trim has no picture in it. Make it longer.";
+        ? `The trim of ${path.basename(inputPath)} has no picture. Extend it.`
+        : "This trim has no picture. Extend it.";
     kit.log.error(`${job.join ? "Join" : "Conversion"} refused for ${inputPath}: its trim keeps no frame.`);
     return { jobId: job.id, status: STATUS.ERROR, error };
 }

@@ -87,12 +87,12 @@ test("a batch with no trimmed picture to write reads nothing first", async () =>
 test("a trim with no picture in it is refused, and nothing is exported", async () => {
     const { runSubmittedJob, runSubmittedJoin, batches, exported } = submitting(async (_ffmpeg, one) => (one.join ? one.join.clips[1].inputPath : one.inputPath));
     const converted = await batches.run("batch", "a", () => runSubmittedJob(card("a")));
-    assert.deepEqual([converted.status, converted.error], [job.STATUS.ERROR, "The trim has no picture in it. Make it longer."]);
+    assert.deepEqual([converted.status, converted.error], [job.STATUS.ERROR, "This trim has no picture. Extend it."]);
 
     const clip = { inputPath: "one.mp4", trim: { start: 1, end: 3 }, duration: 10, hasVideo: true, hasAudio: false, width: 128, height: 32, fps: 25 };
     const spec = { id: "join", clips: [clip, { ...clip, inputPath: "two.mp4" }], strategy: "filter", targetExt: "mp4", output: { dir: "out", name: "joined" } };
     const joined = await batches.run("join", "join", () => runSubmittedJoin(spec), "join");
-    assert.deepEqual([joined.status, joined.error], [job.STATUS.ERROR, "The trim of two.mp4 has no picture in it. Make it longer."]);
+    assert.deepEqual([joined.status, joined.error], [job.STATUS.ERROR, "The trim of two.mp4 has no picture. Extend it."]);
     assert.deepEqual(exported, []);
 });
 
