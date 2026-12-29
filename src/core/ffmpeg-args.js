@@ -148,7 +148,7 @@ function buildArgs(job, opts = {}) {
             // length here, from when it was read to go. Told from the one before
             // by half a tick of the clock both were rounded to, and a hair more: a
             // tie goes up, and the time read can be a tick of the source low.
-            const tick = 1 / Math.min(job.inputMeta?.video?.tickRate || outputRate(job), 500);
+            const tick = 1 / Math.min(packetClock(job), 500);
             args.push("-bsf:v", `setts=pts=PTS:dts=DTS:duration=${kept && !evened
                 ? `if(gt(PTS*TB\\,${(kept.last - tick / 2 + 2e-5).toFixed(6)})\\,${upTo(kept.until)}\\,${short})` : short}`);
         }
@@ -359,6 +359,16 @@ function trimFilter(span) {
 function outputRate(job) {
     const { fps, tickRate } = job.inputMeta?.video ?? {};
     return job.video?.fps || Math.min(tickRate || Infinity, Math.max(fps || 0, DEFAULT_ASSEMBLE_FPS));
+}
+
+/**
+ * The rate ffmpeg times packets by where frames keep their own times: the one
+ * the source states, unless that's so far above its average that ffmpeg goes by
+ * the average instead (av_guess_frame_rate()).
+ */
+function packetClock(job) {
+    const { fps, tickRate } = job.inputMeta?.video ?? {};
+    return (tickRate > 210 && fps < 70 ? fps : tickRate) || outputRate(job);
 }
 
 /** Does this conversion write a picture that was trimmed? Copying one keeps whole stretches, whatever the trim. */

@@ -78,6 +78,9 @@ const CLIPS = {
     // 60 a second that averages far fewer, as a recording of a mostly still screen does.
     "quick.mp4": { rate: "60", fps: 20, codec: ["-vf", "settb=1/90000,setpts='(N/60+1*gt(N,40)+1*gt(N,80))/TB'",
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000"] },
+    // Unevenly timed, so it states the rate of its clock, 90,000, as ffprobe reads it.
+    "clocked.mp4": { rate: "20", fps: 19.6, tickRate: 90000, codec: ["-vf", "settb=1/90000,setpts='((N+0.8*mod(N*7,5)/5)/20+3*gt(N,30))/TB'",
+        "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000"] },
     // Stiller: a short burst, then a frame every eight seconds or so.
     "sparse.mp4": { rate: "25", fps: 0.6, codec: ["-frames:v", "20", "-vf", "settb=1/90000,setpts='if(lt(N,15),N*0.04,0.6+(N-15)*7.8)/TB'",
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-video_track_timescale", "90000"] },
@@ -308,6 +311,24 @@ test("only the last frame is given its length up to the cut", { skip }, async ()
             assert.ok(Math.abs(packets.at(-1)[1] - span) < 0.045, `${label}: ends at ${packets.at(-1)[1]}, not ${span}`);
         }
     }
+});
+
+test("a held ending keeps its length whatever rate the source states", { skip }, async () => {
+    const source = await clip("clocked.mp4");
+    const short = [];
+    for (let i = 0; i < 24; i++) {
+        const trim = { start: Math.round(1495 - i * 11) / 1000, end: 2.5 };
+        const targetExt = i % 2 ? "mkv" : "webm";
+        const job = createJob({ inputPath: source.inputPath, targetExt, trim });
+        job.inputMeta = { duration: source.duration, video: { fps: source.fps, tickRate: 90000 } };
+        await readKeptEnds(ffmpeg, job);
+        const outputPath = path.join(dir, `clocked-${exports_++}.${targetExt}`);
+        const { status, stderr } = await runToEnd(buildArgs(job, { outputPath, progress: false }));
+        assert.equal(status, 0, stderr.slice(-400));
+        const length = await lengthOf(outputPath);
+        if (length < trim.end - trim.start - 0.1) short.push(`${trim.start} to ${targetExt}: ${length}s`);
+    }
+    assert.deepEqual(short, []);
 });
 
 test("a trim with no picture in it is told apart from one with a picture", { skip }, async () => {
