@@ -31,6 +31,10 @@ const DEFAULT_ASSEMBLE_FPS = 25;
 // frame in it with an empty one, so it gets far fewer.
 const FINE_CLOCK = 60000;
 const AVI_CLOCK = 240;
+
+// A join is written at one steady rate, so clips whose frames keep their own
+// times get this many places a second to land in.
+const UNEVEN_JOIN_FPS = 60;
 const DEFAULT_STILL_DURATION = 5; // seconds, for one image looped into a video
 
 /**
@@ -310,7 +314,9 @@ function buildJoinArgs(spec, opts = {}) {
 function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
     const width = spec.output?.video?.width ?? largest(clips, c => c.width);
     const height = spec.output?.video?.height ?? largest(clips, c => c.height);
-    const fps = spec.output?.video?.fps ?? largest(clips, c => c.fps) ?? DEFAULT_ASSEMBLE_FPS;
+    const fps = spec.output?.video?.fps
+        ?? largest([...clips, ...(clips.some(unevenlyTimed) ? [{ fps: UNEVEN_JOIN_FPS }] : [])], c => c.fps)
+        ?? DEFAULT_ASSEMBLE_FPS;
     const rate = spec.output?.audio?.sampleRate ?? largest(clips, c => c.sampleRate) ?? 48000;
 
     const chains = [];
@@ -370,13 +376,16 @@ function outputRate(job) {
 
 /**
  * Does the source state a rate so far above its average that ffmpeg would write
- * it at the average (av_guess_frame_rate())? That leaves out every frame that
- * comes sooner than the average, so each is given its own time instead. Windows'
- * screen recordings are like this, and most of what's unevenly timed.
+ * it at the average (av_guess_frame_rate())? That leaves out frames that come
+ * sooner than the average. Windows' screen recordings are like this.
  */
+function unevenlyTimed(video) {
+    return video?.tickRate > 210 && video.fps < 70;
+}
+
+/** Is each frame given its own time, so that none is left out? */
 function keepsTimes(job) {
-    const { fps, tickRate } = job.inputMeta?.video ?? {};
-    return tickRate > 210 && fps < 70 && !job.video?.fps && job.mode === formats.MODE.TRANSCODE
+    return unevenlyTimed(job.inputMeta?.video) && !job.video?.fps && job.mode === formats.MODE.TRANSCODE
         && formats.getFormat(job.output?.ext)?.kind !== formats.KIND.AUDIO;
 }
 

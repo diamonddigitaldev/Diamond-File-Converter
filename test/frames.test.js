@@ -350,6 +350,16 @@ for (const name of ["clocked.mp4", "rushed.mp4"]) {
     });
 }
 
+test("clocked.mp4 keeps every frame in a join", { skip }, async () => {
+    const part = { ...(await clip("clocked.mp4")), trim: { start: null, end: null }, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
+    const outputPath = path.join(dir, `join-${exports_++}.mp4`);
+    const args = buildJoinArgs({ strategy: "filter", clips: [part, part], output: { ext: "mp4", video: { crf: 8 } } }, { outputPath, progress: false });
+    const { status, stderr } = await runToEnd(args);
+    assert.equal(status, 0, stderr.slice(-400));
+    const all = Array.from({ length: COUNT }, (_, i) => i);
+    assert.deepEqual((await numbersIn(outputPath)).filter((n, i, file) => n !== file[i - 1]), [...all, ...all]);
+});
+
 test("a trim with no picture in it is told apart from one with a picture", { skip }, async () => {
     for (const [name, trim, empty] of [
         ["held.mp4", { start: 1.5, end: 3.5 }, true], ["reordered.mp4", { start: 1.5, end: 3.5 }, true],

@@ -3254,3 +3254,5 @@ written at their average one, which left frames out.
       to MP4 and to MKV. Both play smoothly, with the sound in step to the end.
 - [ ] Convert it to AVI and WMV. Both play in full.
 - [ ] Trim it, note the last frame shown, and convert to MP4. The file ends on it.
+- [ ] Join it to another video. The part from the recording plays smoothly, with the
+      sound in step to the end.

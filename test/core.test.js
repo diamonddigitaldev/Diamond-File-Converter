@@ -909,6 +909,21 @@ test("join: mismatched clips are concatenated through one filter, not two", () =
     assert.ok(chain.includes("fps=30"));
 });
 
+test("join: an unevenly timed clip brings it up to 60 fps, unless a rate is set or another clip is faster", () => {
+    const rateOf = (rates, video) => {
+        const { join } = createJoinJob({
+            strategy: "filter", targetExt: "mp4", video,
+            clips: rates.map(([fps, tickRate], i) => ({ inputPath: `${i}.mp4`, hasAudio: false, width: 640, height: 480, fps, tickRate })),
+        });
+        return /fps=(?:fps=)?([\d.]+)/.exec(valueOf(buildJoinArgs(join, { outputPath: "out.mp4", progress: false }), "-filter_complex"))[1];
+    };
+    assert.equal(rateOf([[25, 25], [27, 240]]), "60");
+    assert.equal(rateOf([[120, 120], [27, 240]]), "120");
+    assert.equal(rateOf([[25, 25], [27, 240]], { fps: 30 }), "30");
+    assert.equal(rateOf([[25, 25], [30, 30]]), "30");
+    assert.equal(rateOf([[25, 25], [240, 240]]), "240", "240 frames a second that are really there");
+});
+
 test("join: an audio-only set has no video chain at all", () => {
     const spec = {
         strategy: "filter",
