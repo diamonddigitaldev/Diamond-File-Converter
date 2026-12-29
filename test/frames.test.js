@@ -78,8 +78,9 @@ const CLIPS = {
     // 60 a second that averages far fewer, as a recording of a mostly still screen does.
     "quick.mp4": { rate: "60", fps: 20, codec: ["-vf", "settb=1/90000,setpts='(N/60+1*gt(N,40)+1*gt(N,80))/TB'",
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000"] },
-    // Unevenly timed, so it states the rate of its clock, 90,000, as ffprobe reads it.
-    "clocked.mp4": { rate: "20", fps: 19.6, tickRate: 90000, codec: ["-vf", "settb=1/90000,setpts='((N+0.8*mod(N*7,5)/5)/20+3*gt(N,30))/TB'",
+    // So unevenly timed that it states the rate of its clock, 90,000, and
+    // ffmpeg goes by its average instead. A second's hold every 45 frames.
+    "clocked.mp4": { rate: "25", fps: 19.4, codec: ["-vf", "settb=1/90000,setpts='(N/25+floor(N/45)+mod(N*N*37+N*1009,2311)/90000)/TB'",
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000"] },
     // Stiller: a short burst, then a frame every eight seconds or so.
     "sparse.mp4": { rate: "25", fps: 0.6, codec: ["-frames:v", "20", "-vf", "settb=1/90000,setpts='if(lt(N,15),N*0.04,0.6+(N-15)*7.8)/TB'",
@@ -149,7 +150,9 @@ const TRIMS = [
 // Each waits on ffmpeg, so a few at a time.
 test.describe("frames", { concurrency: 4 }, () => {
 
-for (const name of Object.keys(CLIPS).filter(n => n !== "sparse.mp4")) {   // too few frames to trim between
+// Too few frames to trim between in one. ffmpeg writes the other at its average
+// rate, trimmed or not, which leaves out frames wherever they come faster.
+for (const name of Object.keys(CLIPS).filter(n => n !== "sparse.mp4" && n !== "clocked.mp4")) {
     test(`${name}, the frames shown are the first and last in the file`, { skip }, async () => {
         const source = await clip(name);
         for (const [i, trim] of TRIMS.entries()) {
@@ -317,7 +320,7 @@ test("a held ending keeps its length whatever rate the source states", { skip },
     const source = await clip("clocked.mp4");
     const short = [];
     for (let i = 0; i < 24; i++) {
-        const trim = { start: Math.round(1495 - i * 11) / 1000, end: 2.5 };
+        const trim = { start: (1755 - i * 5) / 1000, end: 2.5 };
         const targetExt = i % 2 ? "mkv" : "webm";
         const job = createJob({ inputPath: source.inputPath, targetExt, trim });
         job.inputMeta = { duration: source.duration, video: { fps: source.fps, tickRate: 90000 } };
