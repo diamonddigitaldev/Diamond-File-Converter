@@ -3244,3 +3244,24 @@ a 4K video.
 - [ ] Add two matching clips. It says "These match". Trim one: it says a clip
       is trimmed, so they'll be re-encoded. Undo the trim: "These match" again.
 - [ ] Look at all of this in light and dark themes.
+
+## Unevenly timed recordings keep every frame (2026-12-29)
+
+Windows' screen recordings and some others state a very high frame rate. They were
+written at their average one, which left frames out.
+
+- [ ] Record a window that's moving with Windows' Game Bar (Win+Alt+R). Convert it
+      to MP4 and to MKV. Both play smoothly, with the sound in step to the end.
+- [ ] Convert it to AVI and WMV. Both play in full.
+- [ ] Convert a few seconds of it to GIF and open it in a browser. It plays at the
+      right speed.
+- [ ] Convert a minute of it to WebP. The card says "Converting…". Its bar
+      and the one at the bottom slide until it's done, and the app stays quick.
+- [ ] Trim it, note the last frame shown, and convert to MP4. The file ends on it.
+- [ ] Join it to another video. The part from the recording plays smoothly, with the
+      sound in step to the end.
+- [ ] Trim it to start while nothing on screen moves, and convert to MP4, then to
+      MKV. The picture is there from the start, with no black.
+- [ ] Convert that same trim to GIF. It holds still at the start for as long as the
+      trim does.
+- [ ] Convert that same trim to FLV. The picture and sound play in step.

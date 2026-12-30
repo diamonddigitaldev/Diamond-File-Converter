@@ -72,6 +72,7 @@ function createJoinJob(spec = {}) {
         width: clip.width ?? null,
         height: clip.height ?? null,
         fps: clip.fps ?? null,
+        tickRate: clip.tickRate ?? null,
         sampleRate: clip.sampleRate ?? null,
     }));
 

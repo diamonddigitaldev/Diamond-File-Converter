@@ -452,10 +452,9 @@ kit.ipc.handle(IPC.JOB_PREVIEW, async (_event, spec) => {
         // file" onto an existing target previews "clip (1).mp4" — which is what
         // will actually be written.
         const { outputPath } = paths.resolveOutputPath(job);
-        if (trimsPicture(job)) {
-            job.inputMeta = await probe.probe(job.inputPath);
-            await readKeptEnds(getFfmpegPath(), job);
-        }
+        // What's in the file changes what's run, trimmed or not.
+        if (job.mode === formats.MODE.TRANSCODE || trimsPicture(job)) job.inputMeta = await probe.probe(job.inputPath);
+        if (trimsPicture(job)) await readKeptEnds(getFfmpegPath(), job);
         return { ok: true, errors: [], args: buildArgs(job, { outputPath, progress: false }) };
     } catch (err) {
         return { ok: false, errors: [err.message], args: [] };

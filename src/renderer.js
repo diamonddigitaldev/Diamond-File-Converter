@@ -2261,6 +2261,7 @@ async function runJoin() {
             width: clip.meta?.video?.width ?? null,
             height: clip.meta?.video?.height ?? null,
             fps: clip.meta?.video?.fps ?? null,
+            tickRate: clip.meta?.video?.tickRate ?? null,
             sampleRate: clip.meta?.audio?.sampleRate ?? null,
         })),
         targetExt: $("join-format").value,

@@ -299,6 +299,10 @@ class JobRunner extends EventEmitter {
 
         job.status = STATUS.RUNNING;
         this.emit("status", { jobId: job.id, status: STATUS.RUNNING });
+        // This encoder writes the whole animation at the end, so ffmpeg can't say
+        // how far along it is. Not known, rather than 0% until it's done.
+        const untimed = args.includes("libwebp_anim");
+        if (untimed) this.emit("progress", { jobId: job.id, percent: null });
 
         const duration = durationOf(job);
         let carry = "";
@@ -309,6 +313,7 @@ class JobRunner extends EventEmitter {
             const lines = carry.split("\n");
             carry = lines.pop() ?? "";
             const update = parseProgressLines(lines, duration);
+            if (update && untimed && update.percent !== 100) update.percent = null;
             if (update) this.emit("progress", { jobId: job.id, ...update });
         });
 

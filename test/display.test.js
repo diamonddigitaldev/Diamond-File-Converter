@@ -218,6 +218,17 @@ test("display: overall progress counts finished jobs as complete", () => {
     assert.equal(d.overallProgress([{ status: STATUS.ERROR }, { status: STATUS.DONE }]), 100);
 });
 
+test("overallProgress: a run that can't say how far along it is slides, until something moves", () => {
+    const unknown = { status: STATUS.RUNNING, progress: null };
+    const queued = { status: STATUS.PENDING, progress: 0 };
+    assert.equal(d.overallProgress([unknown]), null);
+    assert.equal(d.overallProgress([unknown, queued]), null);
+    assert.equal(d.overallProgress([unknown, { status: STATUS.RUNNING, progress: 0 }]), null);
+    assert.equal(d.overallProgress([unknown, { status: STATUS.RUNNING, progress: 50 }]), 25);
+    assert.equal(d.overallProgress([unknown, { status: STATUS.DONE }]), 50);
+    assert.equal(d.overallProgress([{ status: STATUS.CANCELLED, progress: null }]), 100);
+});
+
 // ---------------------------------------------------------------------------
 // selection
 // ---------------------------------------------------------------------------

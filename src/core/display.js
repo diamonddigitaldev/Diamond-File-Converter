@@ -324,10 +324,17 @@
             : `${format.countOf(jobs.length, "file")} queued`;
     }
 
-    /** Aggregate percent across a set of jobs, for the overall progress bar. */
+    /**
+     * Aggregate percent across a set of jobs, for the overall progress bar.
+     * Null, which slides the bar, while nothing has moved and a running job
+     * can't say how far along it is: 0% until it's done reads as a hang.
+     */
     function overallProgress(jobs) {
         if (jobs.length === 0) return 0;
         const finished = [STATUS.DONE, STATUS.ERROR, STATUS.CANCELLED, STATUS.SKIPPED];
+        const unknown = jobs.some(j => j.status === STATUS.RUNNING && j.progress === null);
+        const moved = jobs.some(j => finished.indexOf(j.status) !== -1 || j.progress > 0);
+        if (unknown && !moved) return null;
         const total = jobs.reduce((sum, j) => {
             if (finished.indexOf(j.status) !== -1) return sum + 100;
             return sum + (typeof j.progress === "number" ? j.progress : 0);

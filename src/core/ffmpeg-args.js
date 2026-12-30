@@ -25,6 +25,21 @@ const NEEDS_YUV420P = new Set(["libx264", "libx265"]);
 // sorting in capture order exactly when there are enough frames to care.
 const FRAME_PATTERN = "frame_%06d";
 const DEFAULT_ASSEMBLE_FPS = 25;
+
+// Ticks a second for frames that keep their own times. It holds every usual rate.
+const FINE_CLOCK = 60000;
+
+// The older encoders take the clock for the frame rate, and at a fine one write
+// many times the bitrate asked for. An AVI fills every tick with no frame in it,
+// and a WMV states the clock as its rate. Those, and joins, get a steady rate,
+// with this many places a second for unevenly timed frames to land in.
+const TIMED_CODECS = new Set(["libx264", "libx265", "libvpx", "libvpx-vp9", "libsvtav1", "prores_ks"]);
+const STEADY_CONTAINERS = new Set(["avi", "wmv"]);
+const STEADY_FPS = 60;
+// Anything that shows a GIF or an animated WebP holds a very short frame for a
+// tenth of a second instead, so a quick burst would play in slow motion. This
+// is the fastest a GIF can go.
+const STEADY_IMAGE_FPS = 50;
 const DEFAULT_STILL_DURATION = 5; // seconds, for one image looped into a video
 
 /**
@@ -116,7 +131,10 @@ function buildArgs(job, opts = {}) {
         args.push("-c:v", "copy");
     } else {
         const codec = job.video?.codec ?? target.defaultVideoCodec;
-        if (codec) args.push("-c:v", codec);
+        // A steady rate repeats frames, and the usual WebP encoder stores each
+        // repeat in full. This one merges them.
+        const merges = codec === "libwebp" && losesFrames(job);
+        if (codec) args.push("-c:v", merges ? "libwebp_anim" : codec);
 
         if (target.kind === formats.KIND.IMAGE) {
             pushImageQuality(args, job, target);
@@ -130,6 +148,7 @@ function buildArgs(job, opts = {}) {
         if (codec && NEEDS_YUV420P.has(codec)) {
             args.push("-pix_fmt", "yuv420p");
         }
+        if (keepsTimes(job)) args.push("-fps_mode", "vfr", "-enc_time_base", `1/${packetClock(job)}`);
         // The trim filter ends the picture on its last frame but not how long
         // that one is held, and a still screen can hold a frame for minutes.
         // Where the output's rate is constant ffmpeg repeats it, which -t stops:
@@ -137,6 +156,7 @@ function buildArgs(job, opts = {}) {
         // evenOut() closes the picture itself, and needs no help that could cost
         // it a frame. Where the rate isn't constant the frame is written once
         // with its length, which is cut.
+        let length = null;
         if (span != null && hasPicture && mode === formats.MODE.TRANSCODE) {
             const { kept } = job.trim;
             const evened = kept && evensOut(job);
@@ -149,8 +169,17 @@ function buildArgs(job, opts = {}) {
             // by half a tick of the clock both were rounded to, and a hair more: a
             // tie goes up, and the time read can be a tick of the source low.
             const tick = 1 / Math.min(packetClock(job), 500);
-            args.push("-bsf:v", `setts=pts=PTS:dts=DTS:duration=${kept && !evened
-                ? `if(gt(PTS*TB\\,${(kept.last - tick / 2 + 2e-5).toFixed(6)})\\,${upTo(kept.until)}\\,${short})` : short}`);
+            length = kept && !evened
+                ? `if(gt(PTS*TB\\,${(kept.last - tick / 2 + 2e-5).toFixed(6)})\\,${upTo(kept.until)}\\,${short})` : short;
+        }
+        // A cut can fall while a picture is held, and the first frame after it be
+        // some way off. It's shown from the start, not after a gap, and for that
+        // much longer. Moved once it's encoded: ffmpeg 7's setpts filter loses the
+        // frame rate, which the encoders share their bits out by.
+        if (job.trim?.start > 0 && hasPicture && mode === formats.MODE.TRANSCODE && !steadyRate(job)) {
+            args.push("-bsf:v", `setts=pts=PTS*gt(N\\,0):dts=if(N\\,DTS\\,min(DTS\\,0)):duration=${length ?? "DURATION"}+PTS*eq(N\\,0)`);
+        } else if (length) {
+            args.push("-bsf:v", `setts=pts=PTS:dts=DTS:duration=${length}`);
         }
     }
 
@@ -303,7 +332,9 @@ function buildJoinArgs(spec, opts = {}) {
 function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
     const width = spec.output?.video?.width ?? largest(clips, c => c.width);
     const height = spec.output?.video?.height ?? largest(clips, c => c.height);
-    const fps = spec.output?.video?.fps ?? largest(clips, c => c.fps) ?? DEFAULT_ASSEMBLE_FPS;
+    const fps = spec.output?.video?.fps
+        ?? largest([...clips, ...(clips.some(unevenlyTimed) ? [{ fps: STEADY_FPS }] : [])], c => c.fps)
+        ?? DEFAULT_ASSEMBLE_FPS;
     const rate = spec.output?.audio?.sampleRate ?? largest(clips, c => c.sampleRate) ?? 48000;
 
     const chains = [];
@@ -358,17 +389,43 @@ function trimFilter(span) {
  */
 function outputRate(job) {
     const { fps, tickRate } = job.inputMeta?.video ?? {};
-    return job.video?.fps || Math.min(tickRate || Infinity, Math.max(fps || 0, DEFAULT_ASSEMBLE_FPS));
+    return steadyRate(job) || Math.min(tickRate || Infinity, Math.max(fps || 0, DEFAULT_ASSEMBLE_FPS));
 }
 
 /**
- * The rate ffmpeg times packets by where frames keep their own times: the one
- * the source states, unless that's so far above its average that ffmpeg goes by
- * the average instead (av_guess_frame_rate()).
+ * Does the source state a rate so far above its average that ffmpeg would write
+ * it at the average (av_guess_frame_rate())? That leaves out frames that come
+ * sooner than the average. Windows' screen recordings are like this.
  */
+function unevenlyTimed(video) {
+    return video?.tickRate > 210 && video.fps < 70;
+}
+
+/** Would this conversion leave frames out, if ffmpeg chose its rate? */
+function losesFrames(job) {
+    return unevenlyTimed(job.inputMeta?.video) && !job.video?.fps && job.mode === formats.MODE.TRANSCODE
+        && (job.video?.mode ?? STREAM_MODE.ENCODE) === STREAM_MODE.ENCODE
+        && formats.getFormat(job.output?.ext)?.kind !== formats.KIND.AUDIO;
+}
+
+/** Is each frame given its own time, so that none is left out? */
+function keepsTimes(job) {
+    const target = formats.getFormat(job.output?.ext);
+    return losesFrames(job) && TIMED_CODECS.has(job.video?.codec ?? target.defaultVideoCodec)
+        && !STEADY_CONTAINERS.has(target.ext);
+}
+
+/** The steady rate the picture is put on: the one chosen, or one that's needed. */
+function steadyRate(job) {
+    if (job.video?.fps) return job.video.fps;
+    if (!losesFrames(job) || keepsTimes(job)) return null;
+    return formats.getFormat(job.output.ext).kind === formats.KIND.IMAGE ? STEADY_IMAGE_FPS : STEADY_FPS;
+}
+
+/** The rate packets are timed by where frames keep their own times. */
 function packetClock(job) {
-    const { fps, tickRate } = job.inputMeta?.video ?? {};
-    return (tickRate > 210 && fps < 70 ? fps : tickRate) || outputRate(job);
+    if (keepsTimes(job)) return FINE_CLOCK;
+    return job.inputMeta?.video?.tickRate || outputRate(job);
 }
 
 /** Does this conversion write a picture that was trimmed? Copying one keeps whole stretches, whatever the trim. */
@@ -383,7 +440,7 @@ function trimsPicture(job) {
 
 /** Does it also put that picture on another frame rate? */
 function evensOut(job) {
-    return Boolean(job.video?.fps) && trimsPicture(job);
+    return Boolean(steadyRate(job)) && trimsPicture(job);
 }
 
 /**
@@ -412,14 +469,17 @@ function evenOut(fps, trim) {
     const stop = first + Math.max(several ? 2 : 1, Math.round((kept.until - kept.first) * fps));
     const last = several ? Math.max(first + 1, Math.min(stop - 1, Math.round(kept.last * fps))) : first;
     const at = (tick) => ((tick / fps).toFixed(6));
+    // A cut can fall while a picture is held. The first frame after it is shown
+    // from the start, or the clip would open late or lose that much.
+    const opens = start > 0 ? 0 : first;
     const between = `clip(T,${at(first + 0.51)},${at(last + 0.4)})`;
     // A millisecond's grace, since a container may keep times no finer.
     const ending = `${at(last)}+max(0,T-${kept.last.toFixed(6)})`;
-    const placed = `if(eq(N,0),${at(first)},if(gte(T,${(kept.last - 0.001).toFixed(6)}),${ending},${between}))`;
+    const later = several ? `if(gte(T,${(kept.last - 0.001).toFixed(6)}),${ending},${between})` : ending;
     // Padded before the times are changed: from ffmpeg 7, which Linux has, a
     // stream has no frame rate after that, and padding without one adds nothing.
     return ["settb=AVTB", `tpad=stop_duration=${at(stop - last + 60 * fps)}:stop_mode=clone`,
-        `setpts='(${several ? placed : ending})/TB'`, `fps=${fps}`, `trim=end=${at(stop)}`];
+        `setpts='if(eq(N,0),${at(opens)},${later})/TB'`, `fps=${fps}`, `trim=end=${at(stop)}`];
 }
 
 /** The video filter chain, in application order. */
@@ -431,8 +491,9 @@ function buildVideoFilters(job, mode) {
 
     // fps is an input flag for assembly, so only apply it as a filter elsewhere.
     // One frame has no rate, and changing it would only pick another frame.
-    if (job.video?.fps && mode !== formats.MODE.ASSEMBLE && mode !== formats.MODE.THUMBNAIL) {
-        filters.push(...evenOut(job.video.fps, job.trim));
+    const fps = steadyRate(job);
+    if (fps && mode !== formats.MODE.ASSEMBLE && mode !== formats.MODE.THUMBNAIL) {
+        filters.push(...evenOut(fps, job.trim));
     }
 
     if (Array.isArray(job.filters)) {
