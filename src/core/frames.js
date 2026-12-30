@@ -22,6 +22,7 @@ const { trimsPicture, picksFrame, frameTime, readInput, readsFromZero, FROM_ZERO
 const WIDEN = 6;
 const MAX_TRIES = 6;
 const DEFAULT_STEP = 0.04;
+const MAX_RATE = 240;
 const HELD_FOR = 0.1;       // seconds a picture must stay up after a start, to be the first
 const TIMEOUT_MS = 20000;   // for everything one request decodes
 const CONVERT_TIMEOUT_MS = 60000;   // the same for a conversion, which goes wrong without it
@@ -121,12 +122,16 @@ function keeper({ clock, startMicros }, start, end, held = false) {
 
 const secondsOf = (tick, { clock, startMicros }) => (tick * clock.num) / clock.den - startMicros / 1e6;
 
-/** The fastest that frames near each other come, a second. Over a few at once, as a file may keep times to the millisecond. */
-function fastest(frames, read) {
+/**
+ * How long three frames in a row usually take, as { n, span }, or as many as
+ * there are. Three, as a file may keep times to the millisecond, and usually,
+ * as a phone's or a camera's can each be a few out. Null for a single frame.
+ */
+function paceOf(frames, read) {
     const n = Math.min(3, frames.length - 1);
-    if (n < 1) return 0;
+    if (n < 1 || !read.clock) return null;
     const spans = frames.slice(n).map((f, i) => ((f.tick - frames[i].tick) * read.clock.num) / read.clock.den);
-    return n / (Math.min(...spans) + 0.001);
+    return { n, span: spans.sort((a, b) => a - b)[Math.floor((spans.length - 1) / 2)] };
 }
 
 const floorMs = (seconds) => Math.max(0, Math.floor(seconds * 1000 + 1e-3) / 1000);
@@ -181,7 +186,7 @@ async function heldOver(ffmpegPath, { inputPath, start, end }, deadline) {
  *   none: boolean,    // ... known for certain, not for want of looking further
  *   opens: boolean,   // frames[0] is the source's first
  *   closes: boolean,  // the last of frames is the source's last
- *   rate: number,     // the fastest that frames come around there, a second
+ *   pace: null | { n: number, span: number },   // the seconds n frames take around there
  * }>}  A frame's `point` is where this end of the trim goes to make it the one
  *      kept: null for the end of the source.
  */
@@ -252,7 +257,7 @@ async function framesAt(ffmpegPath, request) {
                 point: which === "start" ? startPoint(frames, lo + i, read) : endPoint(frames, lo + i, read, start, closes),
                 jpeg: f.jpeg,
             }));
-            return { frames: shown, index: index === -1 ? -1 : index - lo, held, none: index === -1 && settled, opens: opens && lo === 0, closes: closes && hi === frames.length, rate: read.clock ? fastest(frames, read) : 0 };
+            return { frames: shown, index: index === -1 ? -1 : index - lo, held, none: index === -1 && settled, opens: opens && lo === 0, closes: closes && hi === frames.length, pace: paceOf(frames, read) };
         }
         // None before the end so far: at worst it's the one held over the start.
         const toHeld = held ? point - start + (around + 1.5) * step : 0;
@@ -308,8 +313,8 @@ async function readKeptEnds(ffmpegPath, job, stopped = () => false, timeout = CO
  * goes, counted from where the trim starts, as `kept`. That is null when nothing
  * is trimmed, the source can't be read or it gives no frame rate to hold its
  * last frame by. `kept.lead` is how long before the start the first one came up,
- * for one held over it. `kept.quick` is true when the frames come faster than
- * the rate the source states, `tickRate`. `none` is true when the trim is known to keep no frame.
+ * for one held over it. `kept.quick` is the rate frames come at, where that's
+ * faster than the source states, `tickRate`. `none` is true when the trim is known to keep no frame.
  */
 async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps, tickRate }, stopped, timeout) {
     const start = trim?.start > 0 ? trim.start : 0;
@@ -333,7 +338,8 @@ async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps, tickRate }
     const before = last.frames[last.index - 1];
     const ordinary = Math.min(1 / fps, ending.length || Infinity, before ? ending.time - before.time : Infinity);
     const lead = held ? Math.round((start - floorMs(first.frames[first.index].time)) * 1000) / 1000 : 0;
-    const quick = tickRate > 0 && last.rate * 0.97 > tickRate;
+    const { n, span } = last.pace ?? {};
+    const quick = tickRate > 0 && (n / (span + 0.001)) * 0.97 > tickRate ? Math.min(MAX_RATE, Math.ceil(n / span)) : null;
     return { none: false, kept: { first: from(first), last: from(last), until: from(last) + Math.max(ordinary, shown), ...(lead > 0 ? { lead } : {}), ...(quick ? { quick } : {}) } };
 }
 

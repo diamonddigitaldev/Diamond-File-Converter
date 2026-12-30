@@ -97,6 +97,10 @@ const CLIPS = {
     "sixty.mp4": { rate: "60", fps: 60, tickRate: 60, codec: X264 },
     // Says 25 a second, and runs at 30.
     "wrong.mkv": { rate: "25", fps: 25, tickRate: 25, codec: [...X264, "-bf", "0", "-bsf:v", "setts=time_base=1/90000:pts=N*3000:dts=N*3000:duration=3000"] },
+    // 30 a second, with every fourth frame 5 ms late, as phones and cameras can be.
+    "jitter.mkv": { rate: "30", fps: 30, tickRate: 30, codec: [...X264, "-bf", "0", "-bsf:v", "setts=time_base=1/90000:pts=N*3000+450*eq(mod(N\\,4)\\,3):dts=N*3000+450*eq(mod(N\\,4)\\,3)"] },
+    // Says 100, and runs at 120.
+    "faster.mkv": { rate: "100", fps: 100, tickRate: 100, codec: [...X264, "-bf", "0", "-bsf:v", "setts=time_base=1/90000:pts=N*750:dts=N*750:duration=750"] },
     // Two a second, and its clock ticks no faster.
     "slides.avi": { rate: "2", fps: 2, tickRate: 2, codec: ["-c:v", "mpeg4", "-q:v", "2"] },
     // Under two pictures a second, reordered.
@@ -193,7 +197,7 @@ const TRIMS = [
 test.describe("frames", { concurrency: 4 }, () => {
 
 // Not the two whose pictures hold for most of each second: some of these trims would fall inside a hold.
-for (const name of Object.keys(CLIPS).filter(n => !["sparse.mp4", "rushed.mp4", "sixty.mp4", "slides.avi", "slow.mp4", "late.mp4", "clicks.mp4"].includes(n))) {
+for (const name of Object.keys(CLIPS).filter(n => !["sparse.mp4", "rushed.mp4", "sixty.mp4", "slides.avi", "slow.mp4", "late.mp4", "clicks.mp4", "jitter.mkv", "faster.mkv"].includes(n))) {
     test(`${name}, the frames shown are the first and last in the file`, { skip }, async () => {
         const source = await clip(name);
         for (const [i, trim] of TRIMS.entries()) {
@@ -776,13 +780,21 @@ test("a trim of a file that runs faster than it states keeps every frame, to the
         }
     }
     assert.deepEqual(wrong, []);
-    // One that states its rate rightly is left at it.
-    for (const name of ["even.mp4", "ntsc.mp4", "sixty.mp4"]) {
+    // One that states its rate rightly is left at it, however its frames jitter.
+    for (const name of ["even.mp4", "ntsc.mp4", "sixty.mp4", "jitter.mkv"]) {
         const right = await clip(name);
-        const job = createJob({ inputPath: right.inputPath, targetExt: "mp4", trim: { start: 0.4, end: 1.2 } });
-        job.inputMeta = { duration: right.duration, video: { fps: right.fps, tickRate: right.fps } };
-        await readKeptEnds(ffmpeg, job);
-        assert.equal(job.trim.kept.quick, undefined, name);
+        for (const end of [1.1, 1.13, 1.17, 1.2, 1.24]) {
+            const job = createJob({ inputPath: right.inputPath, targetExt: "mp4", trim: { start: 0.4, end } });
+            job.inputMeta = { duration: right.duration, video: { fps: right.fps, tickRate: right.fps } };
+            await readKeptEnds(ffmpeg, job);
+            assert.equal(job.trim.kept.quick, undefined, `${name} to ${end}`);
+        }
+    }
+    // At a steady rate, one that's over 60 keeps as many as it can.
+    const faster = await clip("faster.mkv");
+    for (const targetExt of ["avi", "wmv", "mkv"]) {
+        const kept = new Set(await exported(faster, { start: 0.1, end: 0.6 }, { targetExt }));
+        assert.ok(kept.size >= 57, `${targetExt}: ${kept.size} of 60 frames`);
     }
 });
 

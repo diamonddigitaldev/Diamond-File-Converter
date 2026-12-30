@@ -514,7 +514,7 @@ function unevenlyTimed(video) {
  * where a source states less than it runs at, which a trim's frames show.
  */
 function losesFrames(job) {
-    return (unevenlyTimed(job.inputMeta?.video) || job.trim?.kept?.quick === true) && ratesItself(job);
+    return (unevenlyTimed(job.inputMeta?.video) || job.trim?.kept?.quick > 0) && ratesItself(job);
 }
 
 /** Does this conversion write a moving picture at no rate in particular? */
@@ -540,7 +540,7 @@ function steadyRate(job) {
     const most = target?.ext === "gif" ? STEADY_IMAGE_FPS : Infinity;
     if (job.video?.fps) return Math.min(job.video.fps, most);
     if (!ratesItself(job) || keepsTimes(job)) return null;
-    if (losesFrames(job)) return target.kind === formats.KIND.IMAGE ? STEADY_IMAGE_FPS : STEADY_FPS;
+    if (losesFrames(job)) return target.kind === formats.KIND.IMAGE ? STEADY_IMAGE_FPS : Math.max(STEADY_FPS, job.trim?.kept?.quick ?? 0);
     const { fps, tickRate } = job.inputMeta?.video ?? {};
     if (Math.max(fps || 0, tickRate || 0) > most) return most;
     if (!(job.trim?.kept?.lead > 0)) return null;
