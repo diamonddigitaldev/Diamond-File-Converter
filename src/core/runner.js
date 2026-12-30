@@ -173,9 +173,10 @@ class JobRunner extends EventEmitter {
                 resolve();
             };
             const timer = setTimeout(() => {
-                for (const { tempDir, writePath } of this.active.values()) {
-                    this._cleanupTemp(tempDir);
-                    this._cleanupPartial(writePath);
+                for (const entry of this.active.values()) {
+                    putBack(entry);
+                    this._cleanupTemp(entry.tempDir);
+                    this._cleanupPartial(entry.writePath);
                 }
                 this.active.clear();
                 settled();
@@ -330,7 +331,7 @@ class JobRunner extends EventEmitter {
         }
 
         const child = this.spawn(this.ffmpegPath, args, { windowsHide: true });
-        const entry = { job, child, outputPath, writePath, isDirectory, cancelled: false, stderr: "", tempDir };
+        const entry = { job, child, outputPath, writePath, isDirectory, cancelled: false, stderr: "", tempDir, aside: null };
         this.active.set(job.id, entry);
 
         job.status = STATUS.RUNNING;
@@ -375,6 +376,7 @@ class JobRunner extends EventEmitter {
             this.active.delete(job.id);
 
             if (entry.cancelled || this._cancelledAll) {
+                putBack(entry);
                 this._cleanupPartial(writePath);
                 this._finish(job, { status: STATUS.CANCELLED });
             } else if (code === 0 && /Output file is empty, nothing was encoded/.test(entry.stderr)) {
@@ -384,8 +386,12 @@ class JobRunner extends EventEmitter {
             } else if (code === 0) {
                 try {
                     // Something else took the name while this was converting.
-                    if (!replaces && fs.existsSync(outputPath)) ({ outputPath } = this._withFreeName({ outputPath, isDirectory }));
-                    swapIn(writePath, outputPath, isDirectory);
+                    if (!replaces && fs.existsSync(outputPath)) {
+                        ({ outputPath } = this._withFreeName({ outputPath, isDirectory }));
+                        entry.outputPath = outputPath;
+                        this._claim(job.id, outputPath);
+                    }
+                    swapIn(entry);
                 } catch (err) {
                     giveUpAt ??= performance.now() + SAVE_FOR_MS;
                     if (IN_USE.has(err.code) && performance.now() < giveUpAt) {
@@ -395,8 +401,15 @@ class JobRunner extends EventEmitter {
                         again = setTimeout(entry.complete, SAVE_AGAIN_MS);
                         return;
                     }
-                    this._cleanupPartial(writePath);
-                    this._finish(job, { status: STATUS.ERROR, error: `${replaces ? "Couldn't replace the existing file" : "Couldn't save the file"}: ${err.message}` });
+                    // It's whole, and can have taken hours: it stays where it is.
+                    const kept = fs.existsSync(writePath);
+                    const back = putBack(entry);
+                    this._finish(job, {
+                        status: STATUS.ERROR,
+                        error: !kept ? `Couldn't save the file: ${err.message}`
+                            : `${replaces ? "Couldn't replace the existing file. The new one is" : "Couldn't rename the finished file. It's"} saved as ${path.basename(writePath)}.`
+                                + (back ? "" : ` The old one is ${path.basename(entry.aside)}.`),
+                    });
                     this._pump();
                     return;
                 }
@@ -622,27 +635,42 @@ function durationOf(job) {
 /**
  * Put a finished staged output where it belongs. A file renames over the old
  * one in a single step; a frame folder can't, so the old folder is moved aside,
- * and back again if the new one can't take its place. A staged output that never appeared is an error, not a quiet success: the
- * file it was meant to replace is still there, and the card must not say Done.
+ * and back again if the new one can't take its place. entry.aside is where it
+ * is meanwhile, which can last until the next try. A staged output that never
+ * appeared is an error, not a quiet success: the file it was meant to replace
+ * is still there, and the card must not say Done.
  */
-function swapIn(stagedPath, outputPath, isDirectory) {
-    if (!fs.existsSync(stagedPath)) throw new Error("ffmpeg finished without writing anything.");
-    if (!isDirectory || !fs.existsSync(outputPath)) {
-        fs.renameSync(stagedPath, outputPath);
-        return;
+function swapIn(entry) {
+    const { writePath, outputPath, isDirectory } = entry;
+    if (!fs.existsSync(writePath)) throw new Error("ffmpeg finished without writing anything.");
+    if (isDirectory && !entry.aside && fs.existsSync(outputPath)) {
+        const aside = paths.getUniqueDirPath(`${outputPath}.dfc-old`);
+        fs.renameSync(outputPath, aside);
+        entry.aside = aside;
     }
-    const aside = paths.getUniqueDirPath(`${outputPath}.dfc-old`);
-    fs.renameSync(outputPath, aside);
     try {
-        fs.renameSync(stagedPath, outputPath);
+        fs.renameSync(writePath, outputPath);
     } catch (err) {
-        fs.renameSync(aside, outputPath);
+        putBack(entry);
         throw err;
     }
+    if (!entry.aside) return;
     try {
-        fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+        fs.rmSync(entry.aside, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
     } catch (_) {
         // The new folder is in place, which is what was asked for.
+    }
+}
+
+/** Give an old folder that was moved aside its name back. False if it can't have it yet. */
+function putBack(entry) {
+    if (!entry.aside) return true;
+    try {
+        fs.renameSync(entry.aside, entry.outputPath);
+        entry.aside = null;
+        return true;
+    } catch (_) {
+        return false;
     }
 }
 

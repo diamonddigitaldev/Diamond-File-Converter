@@ -15,6 +15,7 @@ const path = require("path");
 const { JobRunner } = require("../src/core/runner");
 const { createJob, createJoinJob, CONFLICT, STATUS } = require("../src/core/job");
 const { getStagingPath } = require("../src/core/paths");
+const { scanPaths } = require("../src/core/scan");
 
 const ffmpeg = require("ffmpeg-static");
 const skip = !ffmpeg || !fs.existsSync(ffmpeg);
@@ -92,13 +93,16 @@ test("unfinished: a finished file something else has open is saved once it's let
     h.runner.cancel(cancelled.id);
     assert.equal(cancelled.status, STATUS.CANCELLED);
 
-    // Never let go, it's an error, and the old file is still there.
-    const refused = h.convert("clip.mov");
+    // Never let go, it's an error. The old file is still there, and so is the finished one.
+    fs.writeFileSync(path.join(h.dir, "clip.mp4"), "old");
+    const refused = h.convert("clip.mov"), fresh = h.convert("new.mov");
     h.children[2].succeed();
+    h.children[3].succeed();
     await wait(2500);
-    assert.equal(refused.status, STATUS.ERROR);
-    assert.equal(h.read("clip.mp4"), "all");
-    assert.deepEqual(files(h.dir), ["clip.mov", "clip.mp4", "other.mov"]);
+    assert.deepEqual([refused.status, refused.error], [STATUS.ERROR, "Couldn't replace the existing file. The new one is saved as clip.dfc-partial.mp4."]);
+    assert.deepEqual([fresh.status, fresh.error], [STATUS.ERROR, "Couldn't rename the finished file. It's saved as new.dfc-partial.mp4."]);
+    assert.deepEqual([h.read("clip.mp4"), h.read("clip.dfc-partial.mp4"), h.read("new.dfc-partial.mp4")], ["old", "all", "all"]);
+    assert.deepEqual(files(h.dir), ["clip.dfc-partial.mp4", "clip.mov", "clip.mp4", "new.dfc-partial.mp4", "new.mov", "other.mov"]);
 });
 
 test("unfinished: a folder of frames that can't take the old one's place leaves it there", async (t) => {
@@ -116,13 +120,92 @@ test("unfinished: a folder of frames that can't take the old one's place leaves 
     const refused = h.convert("clip.mov", frames);
     h.children[0].succeed();
     assert.equal(refused.status, STATUS.ERROR);
-    assert.deepEqual([files(h.dir), files(old)], [["clip", "clip.mov"], ["frame_000001.png"]]);
+    assert.deepEqual([files(h.dir), files(old)], [["clip", "clip.dfc-partial", "clip.mov"], ["frame_000001.png"]]);
+    fs.rmSync(path.join(h.dir, "clip.dfc-partial"), { recursive: true });
 
-    fs.renameSync = renameSync;
+    // Neither can be renamed for a moment: the old one waits aside, and goes once the new one is in.
+    let refusals = 2;
+    fs.renameSync = (from, to) => {
+        if (path.basename(to) === "clip" && refusals-- > 0) throw Object.assign(new Error("in use"), { code: "EPERM" });
+        return renameSync(from, to);
+    };
     const done = h.convert("clip.mov", frames);
     h.children[1].succeed();
+    assert.deepEqual(files(h.dir), ["clip.dfc-old", "clip.dfc-partial", "clip.mov"]);
+    await wait(400);
     assert.equal(done.status, STATUS.DONE);
     assert.deepEqual([files(h.dir), files(old)], [["clip", "clip.mov"], ["frame_%06d.png"]]);
+
+    // Cancelled just then, the old one gets its name back.
+    refusals = 2;
+    const cancelled = h.convert("clip.mov", frames);
+    h.children[2].succeed();
+    h.runner.cancel(cancelled.id);
+    assert.equal(cancelled.status, STATUS.CANCELLED);
+    assert.deepEqual([files(h.dir), files(old)], [["clip", "clip.mov"], ["frame_%06d.png"]]);
+
+    // And never let go, the error says where both are.
+    refusals = Infinity;
+    const stuck = h.convert("clip.mov", frames);
+    h.children[3].succeed();
+    await wait(2500);
+    assert.equal(stuck.error, "Couldn't replace the existing file. The new one is saved as clip.dfc-partial. The old one is clip.dfc-old.");
+    assert.deepEqual(files(h.dir), ["clip.dfc-old", "clip.dfc-partial", "clip.mov"]);
+});
+
+test("unfinished: a name picked at the end is this job's until it's saved", async (t) => {
+    const h = harness(t);
+    const { renameSync } = fs;
+    t.after(() => { fs.renameSync = renameSync; });
+    const first = h.convert("clip.mov");
+    fs.writeFileSync(path.join(h.dir, "clip.mp4"), "someone else's");
+    let refusals = 1;
+    fs.renameSync = (...args) => {
+        if (refusals-- > 0) throw Object.assign(new Error("in use"), { code: "EBUSY" });
+        return renameSync(...args);
+    };
+    h.children[0].succeed();
+    const second = h.convert("clip.avi", { output: { onConflict: CONFLICT.UNIQUE } });
+    await wait(300);
+    h.children[1].succeed();
+    assert.deepEqual([first, second].map(job => path.basename(job.outputPath)), ["clip (1).mp4", "clip (2).mp4"]);
+});
+
+test("unfinished: adding a folder passes over what isn't finished, and what's added by hand is taken", async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dfc-scan-partial-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    for (const folder of ["clip.dfc-partial", "clip.dfc-old (1)"]) {
+        fs.mkdirSync(path.join(dir, folder));
+        fs.writeFileSync(path.join(dir, folder, "frame_000001.png"), "");
+    }
+    for (const file of ["clip.mov", "clip.dfc-partial.mp4", "clip.dfc-partial (1).mp4", "about dfc-partial.mp4"]) fs.writeFileSync(path.join(dir, file), "");
+    const found = await scanPaths([dir]);
+    assert.deepEqual([found.files.map(file => path.basename(file)).sort(), found.skipped], [["about dfc-partial.mp4", "clip.mov"], []]);
+    assert.equal((await scanPaths([path.join(dir, "clip.dfc-partial.mp4")])).files.length, 1);
+});
+
+test("unfinished: long names and long paths convert, to one file or many", { skip }, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dfc-long-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+    const clip = path.join(dir, "clip.mp4");
+    const made = spawnSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=5:d=1", "-pix_fmt", "yuv420p", clip]);
+    assert.equal(made.status, 0, String(made.stderr));
+    // Windows' own limit is 260 for a whole path, and every system's is 255 for a name.
+    const upTo = 257 - dir.length - 5;
+    for (const [label, name] of [["a path just under 260", "n".repeat(upTo)], ["a name of 255", "n".repeat(251)]]) {
+        for (const [spec, count] of [[{ targetExt: "mkv" }, null], [{ targetExt: "png", mode: "frames" }, 5]]) {
+            const runner = new JobRunner({ ffmpegPath: ffmpeg });
+            const job = createJob({ inputPath: clip, ...spec, output: { nameTemplate: name, onConflict: CONFLICT.OVERWRITE } });
+            const idle = new Promise(resolve => runner.on("idle", resolve));
+            runner.enqueue(job);
+            runner.start();
+            await idle;
+            assert.equal(job.status, STATUS.DONE, `${label} ${spec.targetExt}: ${job.error}`);
+            assert.equal(path.basename(job.outputPath), count ? name : `${name}.mkv`);
+            if (count) assert.equal(files(job.outputPath).length, count);
+            assert.deepEqual(files(dir).filter(file => file.includes("dfc-partial")), []);
+        }
+    }
 });
 
 test("unfinished: a name with no room for more is shortened until it's finished", () => {
