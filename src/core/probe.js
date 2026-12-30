@@ -154,6 +154,8 @@ function normalise(raw, inputPath) {
             // The rate ffmpeg writes it at where the output's has to be constant.
             // Well over the average for a recording that is mostly still.
             tickRate: parseFrameRate(primaryVideo.r_frame_rate),
+            // How long the file runs before its first picture.
+            start: Math.max(0, (Number(primaryVideo.start_time) || 0) - (Number(format.start_time) || 0)),
             pixelFormat: primaryVideo.pix_fmt ?? null,
             bitrate: toNumber(primaryVideo.bit_rate),
 

@@ -3210,9 +3210,9 @@ a 4K video.
 - [ ] Trim a screen recording that ends on a still screen. The file is as long
       as the trim.
 - [ ] Do that with a recording that has no sound, to MP4 and to MKV.
-- [ ] Trim a screen recording to a stretch where nothing moves at all, and
-      convert. The card says "Failed: This trim has no picture. Extend it.",
-      and no file is written. In Join, the message names the file.
+- [ ] Trim a video to a part after its picture ends, where only the sound runs
+      on, and convert. The card says "Failed: This trim has no picture. Extend
+      it.", and no file is written. In Join, the message names the file.
 
 ### The trim itself
 
@@ -3250,18 +3250,57 @@ a 4K video.
 Windows' screen recordings and some others state a very high frame rate. They were
 written at their average one, which left frames out.
 
-- [ ] Record a window that's moving with Windows' Game Bar (Win+Alt+R). Convert it
+> **Status: passed on Windows, 2026-12-30.** All nine steps, checked by measuring
+> the files written. The recording had no sound, so ticks were added to it to check
+> the sound.
+
+- [x] Record a window that's moving with Windows' Game Bar (Win+Alt+R). Convert it
       to MP4 and to MKV. Both play smoothly, with the sound in step to the end.
-- [ ] Convert it to AVI and WMV. Both play in full.
-- [ ] Convert a few seconds of it to GIF and open it in a browser. It plays at the
+- [x] Convert it to AVI and WMV. Both play in full.
+- [x] Convert a few seconds of it to GIF and open it in a browser. It plays at the
       right speed.
-- [ ] Convert a minute of it to WebP. The card says "Converting…". Its bar
+- [x] Convert a minute of it to WebP. The card says "Converting…". Its bar
       and the one at the bottom slide until it's done, and the app stays quick.
-- [ ] Trim it, note the last frame shown, and convert to MP4. The file ends on it.
-- [ ] Join it to another video. The part from the recording plays smoothly, with the
+- [x] Trim it, note the last frame shown, and convert to MP4. The file ends on it.
+- [x] Join it to another video. The part from the recording plays smoothly, with the
       sound in step to the end.
-- [ ] Trim it to start while nothing on screen moves, and convert to MP4, then to
+- [x] Trim it to start while nothing on screen moves, and convert to MP4, then to
       MKV. The picture is there from the start, with no black.
-- [ ] Convert that same trim to GIF. It holds still at the start for as long as the
+- [x] Convert that same trim to GIF. It holds still at the start for as long as the
       trim does.
-- [ ] Convert that same trim to FLV. The picture and sound play in step.
+- [x] Convert that same trim to FLV. The picture and sound play in step.
+
+## Trims over a held picture, and three conversion faults (2026-12-30)
+
+- **A trim opens on the picture on screen at its start.** Where nothing was
+  moving, it opened on the next picture instead. **First frame** and **Single
+  Frame** showed that one too.
+- **A trim where nothing moves at all converts,** and shows its one picture
+  throughout. It used to be refused.
+- **A trim keeps its opening sound** when the video's picture starts later than
+  its sound.
+- **FLV works for slow, mostly still videos with sound.** They failed.
+- **GIFs of 60 fps videos play at their real speed.** They played nearly three
+  times too slowly.
+
+> **Status: not yet run by hand.**
+
+You need a screen recording with sound and a few seconds where nothing moves,
+and a 60 fps video.
+
+- [ ] In the recording, start a trim while nothing moves and end it after
+      something has. **First frame** shows the still screen, not what comes next.
+- [ ] Convert it to MP4, MKV, FLV and GIF. Each opens on that still screen, and it
+      changes when it does in the recording. The sound is in step.
+- [ ] Open the first frame large. ← and → move one picture either way, and coming
+      back shows the still screen again.
+- [ ] Trim the recording to a stretch where nothing moves at all, and convert it to
+      MP4. It shows the still screen for the length of the trim.
+- [ ] Join the first trim to another video. Its part opens on the still screen, with
+      the sound in step.
+- [ ] Set the recording to **PNG** and **Single Frame**, at a time when nothing
+      moves. The image is the still screen.
+- [ ] Convert a slideshow or a mostly still recording with sound to FLV. It
+      converts, and plays from the start.
+- [ ] Convert a few seconds of the 60 fps video to GIF and open it in a browser. It
+      plays at the video's speed.

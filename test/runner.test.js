@@ -480,6 +480,37 @@ test("runner: a failed Replace keeps the file it would have replaced", async () 
     }
 });
 
+test("runner: an empty output is a failure, and replaces nothing", async () => {
+    const { jobs, cleanup } = collidingJobs(1);
+    try {
+        const target = jobs[0].inputPath.replace(/mov$/, "mp4");
+        fs.writeFileSync(target, "the old one");
+        jobs[0].output.onConflict = CONFLICT.OVERWRITE;
+        const runner = new JobRunner({
+            ffmpegPath: "ffmpeg",
+            spawn: (_command, args) => {
+                const child = fakeChild();
+                child.stderr = Object.assign(new EventEmitter(), { setEncoding() {} });
+                fs.writeFileSync(args.at(-1), "no streams");
+                setImmediate(() => {
+                    child.stderr.emit("data", "[out#0/mp4 @ 0] Output file is empty, nothing was encoded(check -ss / -t / -frames parameters if used)\n");
+                    child.emit("close", 0);
+                });
+                return child;
+            },
+        });
+        const idle = new Promise(resolve => runner.on("idle", resolve));
+        runner.enqueueAll(jobs);
+        runner.start();
+        const { results } = await idle;
+        assert.deepEqual([results[0].status, results[0].error], [STATUS.ERROR, "Nothing was converted. Try a longer trim."]);
+        assert.equal(fs.readFileSync(target, "utf8"), "the old one");
+        assert.deepEqual(fs.readdirSync(path.dirname(target)).sort(), ["clip0.mov", "clip0.mp4"]);
+    } finally {
+        cleanup();
+    }
+});
+
 test("runner: a conversion ffmpeg can't time says so from the start, and others don't", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dfc-runner-"));
     try {

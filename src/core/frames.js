@@ -8,17 +8,23 @@
 // in one run, and the frames a trim keeps are picked from those with the same
 // arithmetic ffmpeg-args.js's command leads ffmpeg to: seek to `-ss`, then keep
 // every frame before `trim=end`. What is shown is what is written.
+//
+// A start can fall while a picture is held, and that one is on screen then, not
+// the next. It's the first frame kept, unless the next is due so soon that no
+// one could tell, which leaves an ordinary video's cuts as they were.
 
 const { spawn } = require("child_process");
 
-const { trimsPicture } = require("./ffmpeg-args");
+const { trimsPicture, picksFrame, frameTime } = require("./ffmpeg-args");
 
 // How far to look for frames when none are where the frame rate says, each a
 // multiple of the last: a screen recording can hold one frame for a minute.
 const WIDEN = 6;
 const MAX_TRIES = 6;
 const DEFAULT_STEP = 0.04;
+const HELD_FOR = 0.1;       // seconds a picture must stay up after a start, to be the first
 const TIMEOUT_MS = 20000;   // for everything one request decodes
+const CONVERT_TIMEOUT_MS = 60000;   // the same for a conversion, which goes wrong without it
 
 /** Seconds to whole microseconds, by way of the millisecond the command is written to. */
 const toMicros = (seconds) => Math.round(Number(seconds) * 1000) * 1000;
@@ -104,9 +110,10 @@ function decodeWindow(ffmpegPath, request, deadline) {
 }
 
 /** Which frames `start` and `end` keep, as a test on a frame's tick. Null means that end was never moved. */
-function keeper({ clock, startMicros }, start, end) {
+function keeper({ clock, startMicros }, start, end, held = false) {
     const origin = toTicks((start > 0 ? toMicros(start) : 0) + startMicros, clock);
-    const length = end == null ? Infinity : toTicks(toMicros(end - (start ?? 0)), clock);
+    // A held picture is kept however short the trim is beside the clock's ticks.
+    const length = end == null ? Infinity : Math.max(held ? 1 : 0, toTicks(toMicros(end - (start ?? 0)), clock));
     return {
         from: (tick) => !(start > 0) || tick >= origin,
         before: (tick) => tick - origin < length,
@@ -115,6 +122,34 @@ function keeper({ clock, startMicros }, start, end) {
 
 const secondsOf = (tick, { clock, startMicros }) => (tick * clock.num) / clock.den - startMicros / 1e6;
 const floorMs = (seconds) => Math.max(0, Math.floor(seconds * 1000 + 1e-3) / 1000);
+
+/**
+ * The frame from before `start` that is still on screen then, as { from }: the
+ * time to read from to have it. Empty when there's none, or when the next is due
+ * at once and, before `end`, is there to open on instead. Null when ffmpeg failed.
+ */
+async function heldOver(ffmpegPath, { inputPath, start, end }, deadline) {
+    const small = { inputPath, width: 64, height: 64 };
+    const after = await decodeWindow(ffmpegPath, { ...small, from: start, limit: 1 }, deadline);
+    if (!after) return null;
+    const next = after.frames.length > 0 ? secondsOf(after.frames[0].tick, after) : null;
+    // On a clock of a few ticks a second, ffmpeg's rounding finds it by itself.
+    if (next !== null && start - next > 0.001) return { from: floorMs(next) };
+    if (next !== null && next - start <= HELD_FOR && (end === null || next < end)) return {};
+    for (let back = 0.5; ; back *= 4) {
+        const from = floorMs(start - back);
+        const read = await decodeWindow(ffmpegPath, { ...small, from, to: start + 0.001 }, deadline);
+        if (!read) return null;
+        const origin = read.clock ? toTicks(toMicros(start) + read.startMicros, read.clock) : 0;
+        const up = read.frames.findLast(f => f.tick < origin);
+        if (up) {
+            // The source's last picture can be over by then, with only sound left.
+            const over = next === null && secondsOf(up.tick + up.length, read) - start < 0.001;
+            return over ? {} : { from: floorMs(secondsOf(up.tick, read)) };
+        }
+        if (from === 0) return {};
+    }
+}
 
 /**
  * The frame at one end of a trim, and `around` frames either side of it.
@@ -128,9 +163,13 @@ const floorMs = (seconds) => Math.max(0, Math.floor(seconds * 1000 + 1e-3) / 100
  * @param {number} request.duration       the source's length, in seconds
  * @param {number|null} [request.fps]     roughly how far apart its frames are
  * @param {number} [request.around]       neighbours wanted on each side
+ * @param {number|null} [request.heldFrom]  when the picture held over the start came
+ *                                        up, where that's known; null for none
+ * @param {number} [request.timeout]
  * @returns {Promise<null | {
  *   frames: { point: number|null, time: number, length: number, jpeg: Buffer }[],
  *   index: number,    // the frame kept; -1 when the trim keeps none
+ *   held: boolean,    // the trim opens on a picture from before its start, still on screen then
  *   none: boolean,    // ... known for certain, not for want of looking further
  *   opens: boolean,   // frames[0] is the source's first
  *   closes: boolean,  // the last of frames is the source's last
@@ -138,12 +177,19 @@ const floorMs = (seconds) => Math.max(0, Math.floor(seconds * 1000 + 1e-3) / 100
  *      kept: null for the end of the source.
  */
 async function framesAt(ffmpegPath, request) {
-    const deadline = Date.now() + TIMEOUT_MS;
+    const deadline = Date.now() + (request.timeout ?? TIMEOUT_MS);
     const { inputPath, which, duration, around = 0, width = 640, height = 360 } = request;
-    const start = request.start > 0 ? request.start : null;
+    let start = request.start > 0 ? request.start : null;
     const end = request.end ?? null;
     const step = request.fps > 0 ? 1 / request.fps : DEFAULT_STEP;
-    const point = which === "start" ? (start ?? 0) : (end ?? duration);
+    let point = which === "start" ? (start ?? 0) : (end ?? duration);
+    // Settled once, and only if it can matter: whether a picture is held over the start.
+    let held = false, asked = start === null || request.heldFrom !== undefined;
+    if (request.heldFrom != null) {
+        held = true;
+        start = request.heldFrom;
+        if (which === "start") point = start;
+    }
 
     // A frame to spare on each side, since a point rarely sits right on one.
     let back = (around + (which === "end" ? 2.5 : around > 0 ? 1.5 : 0)) * step;
@@ -156,10 +202,28 @@ async function framesAt(ffmpegPath, request) {
         if (!read) return null;
 
         const { frames } = read;
-        const kept = frames.length > 0 ? keeper(read, start, end) : null;
+        const kept = frames.length > 0 ? keeper(read, start, end, held) : null;
         const index = which === "start"
             ? frames.findIndex(f => kept.from(f.tick) && kept.before(f.tick))
             : frames.findLastIndex(f => kept.from(f.tick) && kept.before(f.tick));
+        // A clock as slow as an AVI's of a few frames a second rounds the end
+        // differently from where a held picture came up.
+        const slow = read.clock && read.clock.num / read.clock.den > 0.05;
+        const unsure = which === "start" ? index === -1 || secondsOf(frames[index].tick, read) - start > HELD_FOR : index === -1 && from <= start;
+        if (!asked && (slow || unsure)) {
+            asked = true;
+            const over = await heldOver(ffmpegPath, { inputPath, start, end }, deadline);
+            if (!over) return null;
+            if (over.from !== undefined) {
+                // From here on it's a trim that starts when that picture came up.
+                held = true;
+                start = over.from;
+                if (which === "start") point = start;
+                else back = Math.max(back, point - start + (around + 1.5) * step);
+                tries--;
+                continue;
+            }
+        }
         const opens = from === 0;
         const closes = !alone && to === null;
         // None is an answer only once everything that could hold one has been seen.
@@ -179,10 +243,13 @@ async function framesAt(ffmpegPath, request) {
                 point: which === "start" ? startPoint(frames, lo + i, read) : endPoint(frames, lo + i, read, start, closes),
                 jpeg: f.jpeg,
             }));
-            return { frames: shown, index: index === -1 ? -1 : index - lo, none: index === -1 && settled, opens: opens && lo === 0, closes: closes && hi === frames.length };
+            return { frames: shown, index: index === -1 ? -1 : index - lo, held, none: index === -1 && settled, opens: opens && lo === 0, closes: closes && hi === frames.length };
         }
-        if (!settled) { if (which === "start") ahead *= WIDEN; else back *= WIDEN; }
-        if (!enoughBack) back *= WIDEN;
+        // None before the end so far: at worst it's the one held over the start.
+        const toHeld = held ? point - start + (around + 1.5) * step : 0;
+        if (!settled && which === "end") back = toHeld > back ? toHeld : back * WIDEN;
+        else if (!enoughBack) back *= WIDEN;
+        if (!settled && which === "start") ahead *= WIDEN;
         if (!enoughAhead) ahead *= WIDEN;
     }
     return null;
@@ -191,28 +258,36 @@ async function framesAt(ffmpegPath, request) {
 /**
  * Give a job the times of the frames its trims keep, which ffmpeg-args.js needs
  * to end the picture on the last one and hold it for as long as the source did:
- * a join's trimmed clips, or a conversion that trims a picture. `stopped` is
- * asked between clips whether to carry on.
+ * a join's trimmed clips, or a conversion that trims a picture or takes a
+ * single one. `stopped` is asked between clips whether to carry on.
  *
  * @returns {Promise<string|null>} The first file whose trim keeps no frame at
- *      all: it falls inside one held picture, or after the last. Null when
- *      every trim has one, or that can't be told.
+ *      all, as it's after the last. Null when every trim has one, or that
+ *      can't be told.
  */
-async function readKeptEnds(ffmpegPath, job, stopped = () => false) {
+async function readKeptEnds(ffmpegPath, job, stopped = () => false, timeout = CONVERT_TIMEOUT_MS) {
     if (job.join) {
         if (job.join.strategy !== "filter") return null;
         // One clip at a time, however many there are to join.
         for (const clip of job.join.clips) {
             if (stopped()) return null;
             if (clip.hasVideo === false) continue;
-            const { none, kept } = await keptEnds(ffmpegPath, clip);
+            const { none, kept } = await keptEnds(ffmpegPath, clip, stopped, timeout);
             if (none) return clip.inputPath;
             clip.trim = { ...clip.trim, kept };
         }
+    } else if (picksFrame(job)) {
+        // Where ffmpeg-args.js takes a single frame from. Nothing is refused:
+        // ffmpeg says for itself when there isn't one.
+        const { inputPath, trim, inputMeta } = job;
+        const start = frameTime(job);
+        const { duration, video } = inputMeta;
+        const found = await framesAt(ffmpegPath, { inputPath, which: "start", start, end: null, duration, fps: video?.fps, width: 64, height: 64, timeout });
+        if (found?.held && found.index >= 0) job.trim = { ...trim, kept: { lead: start - floorMs(found.frames[found.index].time) } };
     } else if (trimsPicture(job)) {
         const { inputPath, trim, inputMeta } = job;
         const { none, kept } = await keptEnds(ffmpegPath,
-            { inputPath, trim, duration: inputMeta?.duration, fps: inputMeta?.video?.fps });
+            { inputPath, trim, duration: inputMeta?.duration, fps: inputMeta?.video?.fps }, stopped, timeout);
         if (none) return inputPath;
         job.trim = { ...trim, kept };
     }
@@ -223,26 +298,32 @@ async function readKeptEnds(ffmpegPath, job, stopped = () => false) {
  * The times of the first and last frames a trim keeps and of when the last one
  * goes, counted from where the trim starts, as `kept`. That is null when nothing
  * is trimmed, the source can't be read or it gives no frame rate to hold its
- * last frame by. `none` is true when the trim is known to keep no frame.
+ * last frame by. `kept.lead` is how long before the start the first one came up,
+ * for one held over it. `none` is true when the trim is known to keep no frame.
  */
-async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps }) {
+async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps }, stopped, timeout) {
     const start = trim?.start > 0 ? trim.start : 0;
     if (!(duration > 0) || !(fps > 0) || (!start && trim?.end == null)) return { none: false, kept: null };
-    const [first, last] = await Promise.all(["start", "end"].map(which => framesAt(ffmpegPath,
-        // A neighbour of the last one, to tell a frame held to the cut from the source's end.
-        { inputPath, which, start, end: trim.end, duration, fps, around: which === "end" ? 1 : 0, width: 64, height: 64 })));
-    if (!(first?.index >= 0) || !(last?.index >= 0)) return { none: Boolean(first?.none && last?.none), kept: null };
+    const request = { inputPath, start, end: trim.end, duration, fps, width: 64, height: 64, timeout };
+    const first = await framesAt(ffmpegPath, { ...request, which: "start" });
+    if (!first || stopped()) return { none: false, kept: null };
+    const held = first.held && first.index >= 0;
+    // A neighbour of the last one, to tell a frame held to the cut from the source's end.
+    const last = await framesAt(ffmpegPath, { ...request, which: "end", around: 1, heldFrom: held ? floorMs(first.frames[first.index].time) : null });
+    if (!(first.index >= 0) || !(last?.index >= 0)) return { none: Boolean(first.none && last?.none), kept: null };
     // Frames before a start of 0:00 don't exist, so neither do negative times.
     const from = (reply) => Math.max(0, reply.frames[reply.index].time - start);
     const ending = last.frames[last.index];
     const cut = trim.end != null ? trim.end - start - from(last) : Infinity;
-    const held = last.closes && last.index === last.frames.length - 1 ? Math.min(cut, ending.length) : cut;
+    const left = ending.length - Math.max(0, start - ending.time);
+    const shown = last.closes && last.index === last.frames.length - 1 ? Math.min(cut, left) : cut;
     // A cut can fall right behind a frame, which still has its ordinary length.
     // The average rate alone can't say what that is: over a second, for a
     // recording that is mostly still.
     const before = last.frames[last.index - 1];
     const ordinary = Math.min(1 / fps, ending.length || Infinity, before ? ending.time - before.time : Infinity);
-    return { none: false, kept: { first: from(first), last: from(last), until: from(last) + Math.max(ordinary, held) } };
+    const lead = held ? Math.round((start - floorMs(first.frames[first.index].time)) * 1000) / 1000 : 0;
+    return { none: false, kept: { first: from(first), last: from(last), until: from(last) + Math.max(ordinary, shown), ...(lead > 0 ? { lead } : {}) } };
 }
 
 /**
@@ -268,4 +349,4 @@ function endPoint(frames, i, read, start, closes) {
     return floorMs(at);
 }
 
-module.exports = { framesAt, readKeptEnds, buildWindowArgs, parseWindowLog, splitJpegs, toTicks, keeper };
+module.exports = { TIMEOUT_MS, framesAt, readKeptEnds, buildWindowArgs, parseWindowLog, splitJpegs, toTicks, keeper };

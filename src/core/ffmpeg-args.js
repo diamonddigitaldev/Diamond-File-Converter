@@ -40,6 +40,13 @@ const STEADY_FPS = 60;
 // tenth of a second instead, so a quick burst would play in slow motion. This
 // is the fastest a GIF can go.
 const STEADY_IMAGE_FPS = 50;
+// Seconds a trim can go without a picture before its sound is read on its own.
+const LATE_PICTURE = 0.1;
+const FROM_ZERO = "atrim=start=0";
+// An FLV takes no time earlier than its first packet's. Reordered frames start
+// below zero, and with few pictures a second the encoder holds them back until
+// the sound has already been written.
+const FLV_DTS = "max(DTS\\,0)";
 const DEFAULT_STILL_DURATION = 5; // seconds, for one image looped into a video
 
 /**
@@ -75,22 +82,19 @@ function buildArgs(job, opts = {}) {
     // How much is kept, where the end was moved.
     const span = mode !== formats.MODE.ASSEMBLE && end != null && end > (start ?? 0) ? end - (start ?? 0) : null;
 
-    // A single frame with no position asked for is taken from the middle. Frame
-    // zero is a fade-in or a black slate often enough that it is the wrong
-    // default for something whose entire purpose is to represent the video.
-    const seek = (mode === formats.MODE.THUMBNAIL && start == null && job.inputMeta?.duration > 0)
-        ? job.inputMeta.duration / 2
-        : start;
+    // The picture on screen at the start can have come up before it, and is read
+    // from when it did (frames.js, readKeptEnds()).
+    const lead = !copying && mode !== formats.MODE.ASSEMBLE ? job.trim?.kept?.lead ?? 0 : 0;
+    const seek = mode === formats.MODE.THUMBNAIL ? frameTime(job) : start;
 
     // Input-side seek. Fast and frame-accurate for re-encodes; with -c copy it
     // lands on the nearest preceding keyframe, which is inherent to remuxing.
-    if (seek != null && seek > 0) {
-        args.push("-ss", formatSeconds(seek));
-    }
+    const seekTo = (seconds) => { if (seconds > 0) args.push("-ss", formatSeconds(seconds)); };
 
     if (mode === formats.MODE.ASSEMBLE) {
         // A single still looped into a clip of a fixed length.
         const fps = job.video?.fps ?? DEFAULT_ASSEMBLE_FPS;
+        seekTo(seek);
         args.push("-loop", "1", "-framerate", String(fps), "-i", job.inputPath);
         args.push("-t", formatSeconds(durationOrDefault(job, DEFAULT_STILL_DURATION)));
     } else {
@@ -100,8 +104,18 @@ function buildArgs(job, opts = {}) {
         // rounded to the output's frame rate, which kept a frame too many or
         // too few whenever a cut fell between two frames. Copied streams have
         // no filter to finish the job, and are limited on the way out.
-        if (span != null && !copying) args.push("-t", formatSeconds(span));
-        args.push("-i", job.inputPath);
+        const takesSound = target.kind !== formats.KIND.IMAGE;
+        const soundOnly = takesSound && (mode === formats.MODE.EXTRACT || videoMode === STREAM_MODE.DROP);
+        const apart = takesSound && !soundOnly && soundApart(job);
+        // Subtitles come from the one that's read from the start itself.
+        if (apart) args.push("-an", ...(lead > 0 ? ["-sn"] : []));
+        if (!soundOnly || !beforePicture(job)) {
+            seekTo(seek - lead);
+            if (span != null && !copying) args.push("-t", formatSeconds(span + lead));
+            args.push("-i", job.inputPath);
+        }
+        if (apart || (soundOnly && beforePicture(job))) args.push(...soundInput(job));
+        if (apart && lead > 0) args.push("-map_chapters", "1");
         if (span != null && copying) args.push("-t", formatSeconds(span));
     }
 
@@ -112,7 +126,7 @@ function buildArgs(job, opts = {}) {
     // The exact end: every frame before it, and none from it on. core/frames.js
     // follows the same rule, so the last frame shown is the last one written.
     const hasPicture = target.kind !== formats.KIND.AUDIO && mode !== formats.MODE.EXTRACT;
-    if (span != null && !copying && hasPicture) videoFilters.unshift(trimFilter(span));
+    if (span != null && !copying && hasPicture) videoFilters.unshift(trimFilter(span, lead));
 
     if (wantsPalette) {
         // A generated palette is the difference between a usable GIF and a
@@ -133,7 +147,7 @@ function buildArgs(job, opts = {}) {
         const codec = job.video?.codec ?? target.defaultVideoCodec;
         // A steady rate repeats frames, and the usual WebP encoder stores each
         // repeat in full. This one merges them.
-        const merges = codec === "libwebp" && losesFrames(job);
+        const merges = codec === "libwebp" && (losesFrames(job) || lead > 0);
         if (codec) args.push("-c:v", merges ? "libwebp_anim" : codec);
 
         if (target.kind === formats.KIND.IMAGE) {
@@ -157,11 +171,12 @@ function buildArgs(job, opts = {}) {
         // it a frame. Where the rate isn't constant the frame is written once
         // with its length, which is cut.
         let length = null;
+        const flv = target.ext === "flv";
         if (span != null && hasPicture && mode === formats.MODE.TRANSCODE) {
             const { kept } = job.trim;
             const evened = kept && evensOut(job);
-            if (!evened) args.push("-t", formatSeconds(span + 2 / outputRate(job)));
-            const upTo = (seconds) => `max(1\\,${formatSeconds(seconds)}/TB-PTS)`;
+            if (!evened) args.push("-t", formatSeconds(span + lead + 2 / outputRate(job)));
+            const upTo = (seconds) => `max(1\\,${formatSeconds(seconds + lead)}/TB-PTS)`;
             const short = `min(DURATION\\,${upTo(span)})`;
             // Many files don't say how long a frame is held, only when the next
             // one comes. The next is past the cut, so the last is given its
@@ -170,16 +185,23 @@ function buildArgs(job, opts = {}) {
             // tie goes up, and the time read can be a tick of the source low.
             const tick = 1 / Math.min(packetClock(job), 500);
             length = kept && !evened
-                ? `if(gt(PTS*TB\\,${(kept.last - tick / 2 + 2e-5).toFixed(6)})\\,${upTo(kept.until)}\\,${short})` : short;
+                ? `if(gt(PTS*TB\\,${(kept.last + (kept.last > 0 ? lead : 0) - tick / 2 + 2e-5).toFixed(6)})\\,${upTo(kept.until)}\\,${short})` : short;
         }
-        // A cut can fall while a picture is held, and the first frame after it be
-        // some way off. It's shown from the start, not after a gap, and for that
-        // much longer. Moved once it's encoded: ffmpeg 7's setpts filter loses the
-        // frame rate, which the encoders share their bits out by.
-        if (job.trim?.start > 0 && hasPicture && mode === formats.MODE.TRANSCODE && !steadyRate(job)) {
-            args.push("-bsf:v", `setts=pts=PTS*gt(N\\,0):dts=if(N\\,DTS\\,min(DTS\\,0)):duration=${length ?? "DURATION"}+PTS*eq(N\\,0)`);
+        // The first frame is shown from the start: one held over it is cut short
+        // by as much as it was up before, and where the picture itself comes later,
+        // its first is shown that much longer. Moved once it's encoded: ffmpeg 7's
+        // setpts filter loses the frame rate, which the encoders share their bits
+        // out by.
+        if (lead > 0 && mode === formats.MODE.TRANSCODE && !steadyRate(job)) {
+            const early = `${formatSeconds(lead)}/TB`;
+            args.push("-bsf:v", `setts=pts=max(0\\,PTS-${early}):dts=if(N\\,max(DTS-${early}\\,PREV_OUTDTS+1)\\,${flv ? 0 : "min(DTS\\,0)"})`
+                + `:duration=max(1\\,${length ?? "DURATION"}-${early}*eq(N\\,0))`);
+        } else if (job.trim?.start > 0 && hasPicture && mode === formats.MODE.TRANSCODE && !steadyRate(job)) {
+            args.push("-bsf:v", `setts=pts=PTS*gt(N\\,0):dts=${flv ? FLV_DTS : "if(N\\,DTS\\,min(DTS\\,0))"}:duration=${length ?? "DURATION"}+PTS*eq(N\\,0)`);
         } else if (length) {
-            args.push("-bsf:v", `setts=pts=PTS:dts=DTS:duration=${length}`);
+            args.push("-bsf:v", `setts=pts=PTS:dts=${flv ? FLV_DTS : "DTS"}:duration=${length}`);
+        } else if (flv) {
+            args.push("-bsf:v", `setts=pts=PTS:dts=${FLV_DTS}`);
         }
     }
 
@@ -191,12 +213,16 @@ function buildArgs(job, opts = {}) {
         args.push("-an");
     } else if (audioMode === STREAM_MODE.COPY) {
         args.push("-c:a", "copy");
+        // Copied sound starts where the seek landed, which can be a good while
+        // before the trim. With a copied picture they start there together.
+        if (start > 0 && (!copying || beforePicture(job))) args.push("-bsf:a", `noise=drop=lt(pts*tb\\,0)${span != null ? `+gte(pts*tb\\,${formatSeconds(span)})` : ""}`);
     } else {
         const codec = job.audio?.codec ?? target.defaultAudioCodec;
         if (codec) args.push("-c:a", codec);
         if (job.audio?.bitrate) args.push("-b:a", normaliseBitrate(job.audio.bitrate));
         if (job.audio?.sampleRate) args.push("-ar", String(job.audio.sampleRate));
         if (job.audio?.channels) args.push("-ac", String(job.audio.channels));
+        if (beforePicture(job)) args.push("-af", FROM_ZERO);
     }
 
     // -- Mode-specific output shaping ----------------------------------------
@@ -282,11 +308,17 @@ function buildJoinArgs(spec, opts = {}) {
     } else {
         for (const clip of clips) {
             const { start, end } = clip.trim ?? {};
-            if (start != null && start > 0) args.push("-ss", formatSeconds(start));
             // -t before -i limits what is read from *this* input. The graph's
             // own trim then ends the picture on the exact frame.
-            if (end != null && end > (start ?? 0)) args.push("-t", formatSeconds(end - (start ?? 0)));
-            args.push("-i", clip.inputPath);
+            const read = (lead) => {
+                if (start != null && start > 0) args.push("-ss", formatSeconds(start - lead));
+                if (end != null && end > (start ?? 0)) args.push("-t", formatSeconds(end - (start ?? 0) + lead));
+                args.push("-i", clip.inputPath);
+            };
+            if (!soundApart(clip)) { read(0); continue; }
+            args.push("-an");
+            read(clip.trim.kept.lead ?? 0);
+            args.push(...soundInput(clip));
         }
 
         args.push("-filter_complex", buildConcatChain(clips, spec, { wantsVideo, wantsAudio }));
@@ -301,6 +333,7 @@ function buildJoinArgs(spec, opts = {}) {
                 args.push("-preset", spec.output.video.preset);
             }
             if (codec && NEEDS_YUV420P.has(codec)) args.push("-pix_fmt", "yuv420p");
+            if (target.ext === "flv") args.push("-bsf:v", `setts=pts=PTS:dts=${FLV_DTS}`);
         }
         if (wantsAudio) {
             const codec = spec.output?.audio?.codec ?? target.defaultAudioCodec;
@@ -340,11 +373,14 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
     const chains = [];
     const inputs = [];
 
+    let input = 0;
     clips.forEach((clip, i) => {
+        const picture = input++;
+        const sound = soundApart(clip) ? input++ : picture;
         if (wantsVideo) {
             const steps = [];
-            const { start, end } = clip.trim ?? {};
-            if (end != null && end > (start ?? 0)) steps.push(trimFilter(end - (start ?? 0)));
+            const { start, end, kept } = clip.trim ?? {};
+            if (end != null && end > (start ?? 0)) steps.push(trimFilter(end - (start ?? 0), kept?.lead ?? 0));
             if (width && height) {
                 // Fit inside the frame and pad, rather than stretching a clip
                 // that does not share the others' shape.
@@ -354,11 +390,11 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
             steps.push("setsar=1");
             steps.push(...evenOut(fps, clip.trim));
             steps.push("format=yuv420p");
-            chains.push(`[${i}:v]${steps.join(",")}[v${i}]`);
+            chains.push(`[${picture}:v]${steps.join(",")}[v${i}]`);
             inputs.push(`[v${i}]`);
         }
         if (wantsAudio) {
-            chains.push(`[${i}:a]aresample=${rate},aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}]`);
+            chains.push(`[${sound}:a]${beforePicture(clip) ? `${FROM_ZERO},` : ""}aresample=${rate},aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}]`);
             inputs.push(`[a${i}]`);
         }
     });
@@ -377,9 +413,54 @@ function largest(clips, pick) {
     return values.length > 0 ? Math.max(...values) : null;
 }
 
-/** Keep the frames before `span`, counted from the seek point. */
-function trimFilter(span) {
-    return `trim=end=${formatSeconds(span)}`;
+/**
+ * Keep the frames before `span`, counted from the start. One held over it is kept
+ * even if ffmpeg rounds the end down to it, on a clock of a few ticks a second.
+ */
+function trimFilter(span, lead = 0) {
+    return `trim=end=${formatSeconds(span + lead)}${lead > 0 ? ":end_frame=1" : ""}`;
+}
+
+/** Where a single frame is taken from: the time chosen, or the middle. */
+function frameTime(job) {
+    const { start } = job.trim ?? {};
+    // Frame zero is a fade-in or a black slate often enough that it is the wrong
+    // default for something whose entire purpose is to represent the video.
+    return start == null && job.inputMeta?.duration > 0 ? job.inputMeta.duration / 2 : start;
+}
+
+/**
+ * Does a trim, of a job or a clip in a join, start before the source's first
+ * picture? ffmpeg can't seek there: it goes by the picture, whether that's
+ * wanted or not, and takes the sound from the first one on.
+ */
+function beforePicture({ trim, inputMeta }) {
+    const first = inputMeta?.video?.start - trim?.start;
+    return trim?.start > 0 && (first > LATE_PICTURE || (!(trim.kept?.lead > 0) && trim.kept?.first > LATE_PICTURE));
+}
+
+/** Must a trim's sound be read apart from its picture? */
+function soundApart(source) {
+    return beforePicture(source) || (source.trim?.start > 0 && source.trim.kept?.lead > 0);
+}
+
+/**
+ * A trim's sound, as an input of its own. Before the first picture it's read
+ * from the beginning, and what falls before the start is dropped later.
+ */
+function soundInput(source) {
+    const { start, end } = source.trim;
+    const until = end != null && end > start;
+    if (beforePicture(source)) {
+        return ["-vn", "-sn", ...(until ? ["-t", formatSeconds(end)] : []), "-itsoffset", `-${formatSeconds(start)}`, "-i", source.inputPath];
+    }
+    return ["-vn", "-ss", formatSeconds(start), ...(until ? ["-t", formatSeconds(end - start)] : []), "-i", source.inputPath];
+}
+
+/** The rate the source's clock ticks at, or the average where that's far finer than any frame. */
+function sourceRate(job) {
+    const { fps, tickRate } = job.inputMeta?.video ?? {};
+    return Math.min(tickRate || Infinity, Math.max(fps || 0, DEFAULT_ASSEMBLE_FPS));
 }
 
 /**
@@ -388,8 +469,7 @@ function trimFilter(span) {
  * a clock can also be far finer than any frame, and then the average is nearer.
  */
 function outputRate(job) {
-    const { fps, tickRate } = job.inputMeta?.video ?? {};
-    return steadyRate(job) || Math.min(tickRate || Infinity, Math.max(fps || 0, DEFAULT_ASSEMBLE_FPS));
+    return steadyRate(job) || sourceRate(job);
 }
 
 /**
@@ -403,23 +483,40 @@ function unevenlyTimed(video) {
 
 /** Would this conversion leave frames out, if ffmpeg chose its rate? */
 function losesFrames(job) {
-    return unevenlyTimed(job.inputMeta?.video) && !job.video?.fps && job.mode === formats.MODE.TRANSCODE
+    return unevenlyTimed(job.inputMeta?.video) && ratesItself(job);
+}
+
+/** Does this conversion write a moving picture at no rate in particular? */
+function ratesItself(job) {
+    return !job.video?.fps && job.mode === formats.MODE.TRANSCODE
         && (job.video?.mode ?? STREAM_MODE.ENCODE) === STREAM_MODE.ENCODE
         && formats.getFormat(job.output?.ext)?.kind !== formats.KIND.AUDIO;
 }
 
-/** Is each frame given its own time, so that none is left out? */
+/**
+ * Is each frame given its own time? So that none is left out, and so that one
+ * held over the start of a trim can be cut short: at a steady rate it's repeated.
+ */
 function keepsTimes(job) {
     const target = formats.getFormat(job.output?.ext);
-    return losesFrames(job) && TIMED_CODECS.has(job.video?.codec ?? target.defaultVideoCodec)
+    return (losesFrames(job) || (job.trim?.kept?.lead > 0 && ratesItself(job))) && TIMED_CODECS.has(job.video?.codec ?? target.defaultVideoCodec)
         && !STEADY_CONTAINERS.has(target.ext);
 }
 
 /** The steady rate the picture is put on: the one chosen, or one that's needed. */
 function steadyRate(job) {
-    if (job.video?.fps) return job.video.fps;
-    if (!losesFrames(job) || keepsTimes(job)) return null;
-    return formats.getFormat(job.output.ext).kind === formats.KIND.IMAGE ? STEADY_IMAGE_FPS : STEADY_FPS;
+    const target = formats.getFormat(job.output?.ext);
+    const most = target?.ext === "gif" ? STEADY_IMAGE_FPS : Infinity;
+    if (job.video?.fps) return Math.min(job.video.fps, most);
+    if (!ratesItself(job) || keepsTimes(job)) return null;
+    if (losesFrames(job)) return target.kind === formats.KIND.IMAGE ? STEADY_IMAGE_FPS : STEADY_FPS;
+    const { fps, tickRate } = job.inputMeta?.video ?? {};
+    if (Math.max(fps || 0, tickRate || 0) > most) return most;
+    if (!(job.trim?.kept?.lead > 0)) return null;
+    // Every tick of the source's clock, and enough between them to change the
+    // held picture on time.
+    const rate = tickRate > 0 && tickRate <= 210 ? tickRate : Math.max(fps || 0, DEFAULT_ASSEMBLE_FPS);
+    return rate * Math.ceil(20 / rate - 0.01);
 }
 
 /** The rate packets are timed by where frames keep their own times. */
@@ -438,6 +535,17 @@ function trimsPicture(job) {
         && job.inputMeta?.hasVideo !== false && !job.inputMeta?.isStill;
 }
 
+/** Does this conversion write one frame of a moving picture? */
+function picksFrame(job) {
+    return job.mode === formats.MODE.THUMBNAIL && frameTime(job) > 0 && job.inputMeta?.duration > 0
+        && job.inputMeta.hasVideo !== false && !job.inputMeta.isStill;
+}
+
+/** Does it take reading the source's frames first (frames.js, readKeptEnds())? */
+function readsFrames(job) {
+    return trimsPicture(job) || picksFrame(job);
+}
+
 /** Does it also put that picture on another frame rate? */
 function evensOut(job) {
     return Boolean(steadyRate(job)) && trimsPicture(job);
@@ -454,9 +562,9 @@ function evensOut(job) {
  * for a minute, not for good: with an untrimmed clip after it in a join, ffmpeg
  * would go on padding and never reach the next.
  *
- * `trim.kept` is the times of the two and of the end, counted from the seek
- * point, as read from the source (frames.js, readKeptEnds()). Without them only
- * the first can be placed.
+ * `trim.kept` is the times of the two and of the end, counted from the trim's
+ * start, as read from the source (frames.js, readKeptEnds()). Without them only
+ * the first can be placed. The frames arrive later than that by `kept.lead`.
  */
 function evenOut(fps, trim) {
     const { start, end, kept } = trim ?? {};
@@ -472,10 +580,11 @@ function evenOut(fps, trim) {
     // A cut can fall while a picture is held. The first frame after it is shown
     // from the start, or the clip would open late or lose that much.
     const opens = start > 0 ? 0 : first;
-    const between = `clip(T,${at(first + 0.51)},${at(last + 0.4)})`;
+    const now = kept.lead > 0 ? `(T-${formatSeconds(kept.lead)})` : "T";
+    const between = `clip(${now},${at(first + 0.51)},${at(last + 0.4)})`;
     // A millisecond's grace, since a container may keep times no finer.
-    const ending = `${at(last)}+max(0,T-${kept.last.toFixed(6)})`;
-    const later = several ? `if(gte(T,${(kept.last - 0.001).toFixed(6)}),${ending},${between})` : ending;
+    const ending = `${at(last)}+max(0,${now}-${kept.last.toFixed(6)})`;
+    const later = several ? `if(gte(${now},${(kept.last - 0.001).toFixed(6)}),${ending},${between})` : ending;
     // Padded before the times are changed: from ffmpeg 7, which Linux has, a
     // stream has no frame rate after that, and padding without one adds nothing.
     return ["settb=AVTB", `tpad=stop_duration=${at(stop - last + 60 * fps)}:stop_mode=clone`,
@@ -632,6 +741,9 @@ function buildFrameCountArgs(inputPath) {
 
 module.exports = {
     trimsPicture,
+    picksFrame,
+    readsFrames,
+    frameTime,
     buildArgs,
     buildJoinArgs,
     buildFrameCountArgs,
