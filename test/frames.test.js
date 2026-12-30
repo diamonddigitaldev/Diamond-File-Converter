@@ -106,6 +106,10 @@ const CLIPS = {
     "clicks.mp4": { rate: "25", fps: 14, tickRate: 25, codec: ["-f", "lavfi", "-i", "aevalsrc='if(lt(mod(t\\,0.5)\\,0.05)\\,sin(2*PI*1000*t)\\,0)':s=48000:d=6.6",
         "-map", "0:v", "-map", "1:a", "-vf", "settb=1/90000,setpts='(N*0.04+3*gt(N,30))/TB'", "-enc_time_base:v", "1/90000", "-fps_mode", "passthrough", ...X264,
         "-c:a", "aac", "-video_track_timescale", "90000"], sound: true },
+    // Reordered frames in the two formats ffmpeg can't seek the first moments of, with clicks as above.
+    ...Object.fromEntries([["start.flv", [...X264, "-c:a", "aac"]], ["start.avi", ["-c:v", "mpeg4", "-q:v", "2", "-g", "30", "-c:a", "libmp3lame"]]].map(([name, codec]) =>
+        [name, { rate: "25", fps: 25, tickRate: 25, codec: ["-f", "lavfi", "-i", "aevalsrc='if(lt(mod(t\\,0.5)\\,0.05)\\,sin(2*PI*1000*t)\\,0)':s=48000:d=3.6",
+            "-map", "0:v", "-map", "1:a", ...codec, "-bf", "2"], sound: true }])),
     // The sound runs on for four seconds without a picture.
     "tail.mp4":   { rate: "25", fps: 25, codec: ["-f", "lavfi", "-i", "sine=440:d=7.6", "-map", "0:v", "-map", "1:a", ...X264, "-c:a", "aac"], duration: 7.6 },
 };
@@ -460,6 +464,67 @@ for (const [name, trim, first] of [["late.mp4", { start: 0.3, end: 4 }, 1.5], ["
         await readKeptEnds(ffmpeg, job);
         for (let at = trim.end - trim.start + wanted[0]; at < 2 * (trim.end - trim.start); at += 0.5) wanted.push(at);
         await check(`${name} joined`, buildJoinArgs(job.join, { outputPath: path.join(dir, `heard-joined-${exports_++}.mp4`), progress: false }));
+        assert.deepEqual(wrong, []);
+    });
+}
+
+for (const name of ["start.flv", "start.avi"]) {
+    test(`${name}, a trim from its first moments keeps the right picture and sound`, { skip }, async () => {
+        const source = await clip(name);
+        const times = await timesOf(source);
+        const inputMeta = { duration: source.duration, hasVideo: true, hasAudio: true, video: { fps: 25, tickRate: 25 } };
+        const wrong = [];
+        for (const start of [0.001, 0.02, 0.05, 0.1, 0.13, 0.19, 0.21]) {
+            const trim = { start, end: start + 1.2 };
+            // An AVI's clock ticks once a frame, and ffmpeg goes to the nearest.
+            const from = name.endsWith(".avi") ? Math.round(start * 25) / 25 : start;
+            const first = times.findIndex(at => at > from - 0.0005), final = times.findLastIndex(at => at < from + 1.2 - 0.0005);
+            const check = (label, number, wanted = first) => { if (number !== wanted) wrong.push(`${start} ${label}: ${number}, not ${wanted}`); };
+            for (const around of [0, 4]) {
+                const { frames, index } = await shown(source, "start", trim, around);
+                check(`shown, ${around} around`, await numberOf(frames[index]));
+            }
+            const run_ = async (label, targetExt, more) => {
+                const job = createJob({ inputPath: source.inputPath, targetExt, trim, ...more });
+                job.inputMeta = inputMeta;
+                await readKeptEnds(ffmpeg, job);
+                const out = path.join(dir, `first-${exports_++}`), file = `${out}.${targetExt}`;
+                if (more?.mode === "frames") fs.mkdirSync(out);
+                const { status, stderr } = await runToEnd(buildArgs(job, { outputPath: more?.mode === "frames" ? out : file, progress: false }));
+                assert.equal(status, 0, `${label}: ${stderr.slice(-400)}`);
+                return more?.mode === "frames" ? path.join(out, `frame_%06d.${targetExt}`) : file;
+            };
+            const heard = async (label, file, length = 1.2) => {
+                const clicks = await clicksIn(file), wanted = [0.5 - start, 1 - start];
+                if (!wanted.every(at => clicks.some(one => Math.abs(one - at) < 0.08))) wrong.push(`${start} ${label}: clicks at ${clicks}, not ${wanted}`);
+                const lasts = await lengthOf(file);
+                if (Math.abs(lasts - length) > 0.12) wrong.push(`${start} ${label}: ${lasts}s, not ${length}s`);
+            };
+            const copied = { audio: { mode: "copy" } };
+            for (const [targetExt, more] of [["mp4"], ["mkv", copied], ["gif"], ["mp4", { video: { fps: 30 } }], ["png", { mode: "frames" }]]) {
+                const label = `${targetExt} ${JSON.stringify(more)}`;
+                const file = await run_(label, targetExt, more);
+                const numbers = await numbersIn(file);
+                check(label, numbers[0]);
+                check(`${label}, last`, numbers.at(-1), final);
+                if (["mp4", "mkv"].includes(targetExt)) await heard(label, file);
+            }
+            check("single frame", (await numbersIn(await run_("single frame", "png", { mode: "thumbnail" })))[0]);
+            for (const [targetExt, more] of [["mp3"], ["mkv", { video: { mode: "drop" }, ...copied }]]) await heard(`${targetExt} alone`, await run_("sound", targetExt, more));
+            // Copied, it starts on the keyframe before, which is the first.
+            check("copied", (await numbersIn(await run_("copied", name.slice(-3), { video: { mode: "copy" }, ...copied })))[0], 0);
+
+            const part = { ...source, trim, hasVideo: true, hasAudio: true, sampleRate: 48000, width: WIDTH, height: HEIGHT };
+            const job = { join: { strategy: "filter", clips: [part, { ...part }], output: { ext: "mp4", video: { crf: 8 } } } };
+            await readKeptEnds(ffmpeg, job);
+            const joined = path.join(dir, `first-${exports_++}.mp4`);
+            const { status, stderr } = await runToEnd(buildJoinArgs(job.join, { outputPath: joined, progress: false }));
+            assert.equal(status, 0, stderr.slice(-400));
+            const numbers = await numbersIn(joined);
+            check("joined", numbers[0]);
+            check("joined, second", numbers.find((n, i) => n < numbers[i - 1]));
+            await heard("joined", joined, 2.4);
+        }
         assert.deepEqual(wrong, []);
     });
 }

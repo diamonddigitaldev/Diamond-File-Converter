@@ -15,7 +15,7 @@
 
 const { spawn } = require("child_process");
 
-const { trimsPicture, picksFrame, frameTime } = require("./ffmpeg-args");
+const { trimsPicture, picksFrame, frameTime, readInput, readsFromZero, FROM_ZERO } = require("./ffmpeg-args");
 
 // How far to look for frames when none are where the frame rate says, each a
 // multiple of the last: a screen recording can hold one frame for a minute.
@@ -38,12 +38,11 @@ function toTicks(micros, { num, den }) {
 /** The stretch of a source to decode: every frame with its time on stderr, and its picture on stdout. */
 function buildWindowArgs({ inputPath, from = 0, to = null, limit = null, width, height }) {
     const args = ["-hide_banner", "-nostdin"];
-    if (from > 0) args.push("-ss", String(from));
-    if (to != null) args.push("-t", String(Math.max(0.001, Math.round((to - from) * 1000) / 1000)));
+    args.push(...readInput(inputPath, from, to != null ? Math.max(0.001, to - from) : null));
     // Renumbered once their times are read: unevenly spaced frames can share a
     // tick of the encoder's clock, and the second of a pair would be dropped.
-    args.push("-i", inputPath, "-an", "-sn", "-dn",
-        "-vf", `showinfo=checksum=0,settb=1/25,setpts=N,scale=w='min(${width},iw)':h='min(${height},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`);
+    args.push("-an", "-sn", "-dn",
+        "-vf", `${readsFromZero(inputPath, from) ? `${FROM_ZERO},` : ""}showinfo=checksum=0,settb=1/25,setpts=N,scale=w='min(${width},iw)':h='min(${height},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`);
     if (limit != null) args.push("-frames:v", String(limit));
     args.push("-fps_mode", "passthrough", "-enc_time_base", "1/25", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "-");
     return args;
