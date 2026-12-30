@@ -15,7 +15,7 @@
 
 const { spawn } = require("child_process");
 
-const { trimsPicture, picksFrame, checksRate, checksClipRate, frameTime, readInput, readsFromZero, FROM_ZERO } = require("./ffmpeg-args");
+const { trimsPicture, picksFrame, checksRate, checksClipRate, averagesLess, STEADY_FPS, frameTime, readInput, readsFromZero, FROM_ZERO } = require("./ffmpeg-args");
 
 // How far to look for frames when none are where the frame rate says, each a
 // multiple of the last: a screen recording can hold one frame for a minute.
@@ -211,6 +211,24 @@ async function quickerThanStated(ffmpegPath, { inputPath, duration, fps, tickRat
     return quick > 0 ? Math.min(MAX_RATE, Math.ceil(quick - 0.01)) : null;
 }
 
+/**
+ * The slowest steady rate that keeps the frames of a clip in a join, up to 60. Its
+ * average leaves some out where it has pauses, and what it states can be its
+ * clock's rate, far over any frame's. So every frame's time is read, trimmed or
+ * whole: a burst could fall anywhere. Where that takes too long, it's what's stated.
+ */
+async function rateToKeep(ffmpegPath, { inputPath, trim, fps, tickRate }, stopped, timeout) {
+    const start = trim?.start > 0 ? trim.start : 0;
+    const times = await frameTimes(ffmpegPath, { inputPath, from: start, length: trim?.end != null ? trim.end - start : null }, stopped, Date.now() + timeout);
+    if (!times) return Math.min(STEADY_FPS, tickRate);
+    const pace = paceOf(times);
+    const usual = pace ? Math.ceil((pace.n / pace.span) * 100 - 1e-6) / 100 : 0;
+    // Twice the usual leaves room for frames that come early, where that's still well under 60.
+    const rates = [fps, tickRate, usual, ...(usual * 2 <= STEADY_FPS / 2 ? [usual * 2] : [])].filter(rate => rate >= fps && rate < STEADY_FPS).sort((a, b) => a - b);
+    // One in a thousand may go, as a stray early frame isn't worth a faster join.
+    return rates.find(rate => times.length - new Set(times.map(time => Math.round((time - times[0]) * rate))).size <= times.length / 1000) ?? STEADY_FPS;
+}
+
 const floorMs = (seconds) => Math.max(0, Math.floor(seconds * 1000 + 1e-3) / 1000);
 
 /**
@@ -371,7 +389,10 @@ async function readKeptEnds(ffmpegPath, job, stopped = () => false, timeout = CO
             const { none, kept } = await keptEnds(ffmpegPath, clip, stopped, timeout);
             if (none) return clip.inputPath;
             clip.trim = { ...clip.trim, kept };
-            if (checksClipRate(clip, job.join.output)) clip.quick = await quickerThanStated(ffmpegPath, clip, stopped, timeout);
+            // A rate chosen for the join settles it.
+            if (job.join.output?.video?.fps || stopped()) continue;
+            if (averagesLess(clip)) clip.rate = await rateToKeep(ffmpegPath, clip, stopped, timeout);
+            else if (checksClipRate(clip)) clip.quick = await quickerThanStated(ffmpegPath, clip, stopped, timeout);
         }
     } else if (picksFrame(job)) {
         // Where ffmpeg-args.js takes a single frame from. Nothing is refused:

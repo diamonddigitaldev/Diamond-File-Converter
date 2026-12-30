@@ -966,8 +966,8 @@ test("a join keeps every frame of a clip that runs faster than it states, whole 
 });
 
 test("a join of clips that state their rate rightly is written as it was", { skip }, async () => {
-    const RIGHT = { "even.mp4": 25, "ntsc.mp4": 29.97, "sixty.mp4": 60, "jitter.mkv": 30, "coarse.avi": 25, "slow.mp4": 1.5, "held.mp4": 25, "reordered.mp4": 25,
-        "quick.mp4": 60, "clocked.mp4": 90000, "rushed.mp4": 240, "pulldown.mp4": 60 };
+    const RIGHT = { "even.mp4": 25, "ntsc.mp4": 29.97, "sixty.mp4": 60, "jitter.mkv": 30, "coarse.avi": 25, "slow.mp4": 1.5,
+        "clocked.mp4": 90000, "rushed.mp4": 240, "pulldown.mp4": 60 };
     for (const [name, tickRate] of Object.entries(RIGHT)) {
         const source = await clip(name);
         for (const trim of [{ start: null, end: null }, { start: 0.4, end: 1.2 }]) {
@@ -977,6 +977,40 @@ test("a join of clips that state their rate rightly is written as it was", { ski
             const rate = rateOf(buildJoinArgs(job.join, { outputPath: "a.mp4" }));
             assert.equal(rate, tickRate > 210 ? 60 : source.fps, `${name} ${JSON.stringify(trim)}`);
         }
+    }
+});
+
+test("a join keeps every frame of a recording with pauses, at no more than it needs", { skip }, async () => {
+    const all = Array.from({ length: COUNT }, (_, i) => i);
+    const wrong = [];
+    // What each states, and the rate its join is written at. The last three state their clock's.
+    for (const [name, tickRate, most] of [["quick.mp4", 60, 60], ["held.mp4", 25, 25], ["reordered.mp4", 25, 25], ["bursts.mp4", 60, 60],
+        ["held.mp4", 1000, 25.01], ["reordered.mp4", 90000, 25.01], ["even.mp4", 90000, 25]]) {
+        const source = { ...(await clip(name)), tickRate, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
+        for (const [trim, wanted] of [[{ start: null, end: null }, all], [{ start: 0.4, end: null }, null]]) {
+            const job = { join: { strategy: "filter", clips: [{ ...source, trim }, { ...source, trim }], output: { ext: "mp4", video: { crf: 8 } } } };
+            assert.equal(await readKeptEnds(ffmpeg, job), null);
+            const outputPath = path.join(dir, `join-${exports_++}.mp4`);
+            const args = buildJoinArgs(job.join, { outputPath, progress: false });
+            const { status, stderr } = await runToEnd(args);
+            assert.equal(status, 0, stderr.slice(-400));
+            const numbers = (await numbersIn(outputPath)).filter((n, i, file) => n !== file[i - 1]);
+            const once = wanted ?? all.slice(numbers[0]);
+            if (rateOf(args) > most || numbers.join() !== [...once, ...once].join()) wrong.push(`${name} stating ${tickRate}, from ${trim.start}: ${numbers.length} of ${2 * once.length} frames, at ${rateOf(args)}`);
+        }
+    }
+    assert.deepEqual(wrong, []);
+    // Five a second with a long pause, from a clock that says 1,000.
+    const slow = path.join(dir, "slowly.mkv");
+    await run(["-f", "lavfi", "-i", "testsrc2=s=64x64:r=5", "-frames:v", "60", ...X264, "-bf", "0",
+        "-bsf:v", "setts=time_base=1/90000:pts=N*18000+900000*gt(N\\,30):dts=N*18000+900000*gt(N\\,30)", slow]);
+    const part = { inputPath: slow, duration: 22, fps: 2.7, tickRate: 1000, trim: { start: null, end: null }, hasVideo: true, hasAudio: false, width: 64, height: 64 };
+    const even = { ...(await clip("even.mp4")), tickRate: 25, trim: { start: null, end: null }, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
+    for (const [clips, most] of [[[part, { ...part }], 10], [[{ ...part }, even], 25]]) {
+        const job = { join: { strategy: "filter", clips, output: { ext: "mp4", video: {} } } };
+        await readKeptEnds(ffmpeg, job);
+        const rate = rateOf(buildJoinArgs(job.join, { outputPath: "a.mp4" }));
+        assert.ok(rate >= 5 && rate <= most, `at ${rate}, not up to ${most}`);
     }
 });
 

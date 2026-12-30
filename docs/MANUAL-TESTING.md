@@ -3370,7 +3370,9 @@ You need a phone video and a screen recording.
 
 - **A join keeps every frame of a clip that runs faster than it states,** whole or
   trimmed. It's written at 60 frames a second, or more where such a clip states over 60.
-- **Other joins are written as they were.**
+- **So does a join of a recording with pauses.** It was written at the average rate,
+  which pauses bring down. Now it's as fast as its frames need, up to 60.
+- **Joins of other videos are written as they were.**
 
 > **Status: not yet run by hand.** Frame counts are checked by the test suite.
 
@@ -3378,4 +3380,7 @@ You need two phone videos of different sizes.
 
 - [ ] Join them into an MP4. It plays smoothly, with the sound in step in both parts.
 - [ ] Trim both and join them again. Each part starts and ends on the frames shown.
+- [ ] Record the screen at 60 frames a second, moving a window about and then leaving it
+      still for a while. Join the recording to another video. The window moves as
+      smoothly as in the recording.
 - [ ] Join several long videos, and press **Cancel** straight away. It stops at once.

@@ -414,8 +414,9 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
     return chains.join(";");
 }
 
-/** The steady rate a clip in a join needs, where the one it states would leave frames out. Null where that one will do. */
+/** The steady rate a clip in a join needs, where its average would leave frames out. Null where that will do. */
 function steadyClipRate(clip) {
+    if (clip.rate > 0) return clip.rate;
     const quick = clip.trim?.kept?.quick ?? clip.quick ?? 0;
     return unevenlyTimed(clip) || quick > 0 ? steadyFor(clip.tickRate, quick) : null;
 }
@@ -607,9 +608,14 @@ function checksRate(job) {
     return ratesItself(job) && !trimsPicture(job) && hasVideo !== false && !isStill && video?.tickRate > 0 && !unevenlyTimed(video);
 }
 
-/** The same for a clip in a join, which a rate chosen for the join settles. */
-function checksClipRate(clip, output) {
-    return !output?.video?.fps && !(clip.trim?.start > 0) && clip.trim?.end == null && clip.tickRate > 0 && !unevenlyTimed(clip);
+/** The same for a clip in a join, which is read once it's known that its average is what it states. */
+function checksClipRate(clip) {
+    return !(clip.trim?.start > 0) && clip.trim?.end == null && clip.tickRate > 0;
+}
+
+/** Does a clip average less than it states? It has pauses, or states a rate that isn't real. */
+function averagesLess({ fps, tickRate }) {
+    return fps > 0 && fps < tickRate * 0.995;
 }
 
 /** Does it take reading the source's frames first (frames.js, readKeptEnds())? */
@@ -815,6 +821,8 @@ module.exports = {
     picksFrame,
     checksRate,
     checksClipRate,
+    averagesLess,
+    STEADY_FPS,
     readsFrames,
     frameTime,
     readInput,
