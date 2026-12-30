@@ -241,7 +241,6 @@ function openFrameView(trim, firstEnd, small) {
 
     const input = frameEl("input", "form-control form-control-sm trim-input",
         { id: "frame-view-time", type: "text", inputMode: "decimal", spellcheck: false, autocomplete: "off" });
-    input.setAttribute("aria-describedby", "frame-view-hint");
     const label = frameEl("label", "", { htmlFor: input.id });
     const back = frameStepButton(-1, () => step(-1));
     const next = frameStepButton(1, () => step(1));
@@ -249,20 +248,18 @@ function openFrameView(trim, firstEnd, small) {
     controls.classList.toggle("alone", single);
     for (const part of [choice, range, thumbs.end]) part.classList.toggle("d-none", single);
 
-    const hint = frameEl("div", "form-text", { id: "frame-view-hint" });
-    hint.setAttribute("role", "status");
-
     const dialog = kit.ui.dialog({
         title: single ? "Frame" : "Trim",
         icon: single ? "image" : "content_cut",
         body: [stage, slider, controls],
         actions: [{ label: "Done", value: true, variant: "primary" }],
+        note: FRAME_VIEW_HINT,
+        wide: true,
+        // Not the time box: the arrows should work straight away.
+        focus: () => thumbs[end],
     });
-    // kit-gap: kit.ui.dialog() has no wide size, no choice of what the focus
-    // starts on, no text beside its buttons, and its text can be selected.
-    // .frame-dialog in styles.css, this and the focus() at the end stand in.
     dialog.element.classList.add("frame-dialog");
-    dialog.element.querySelector(".kit-dialog-footer").prepend(hint);
+    input.setAttribute("aria-describedby", dialog.note.element.id);
 
     const wide = small.naturalWidth || meta?.video?.width || 16;
     const tall = small.naturalHeight || meta?.video?.height || 9;
@@ -363,9 +360,7 @@ function openFrameView(trim, firstEnd, small) {
 
     function setHint(error) {
         input.classList.toggle("is-invalid", !!error);
-        hint.classList.toggle("text-danger", !!error);
-        const text = error ?? FRAME_VIEW_HINT;
-        if (hint.textContent !== text) hint.textContent = text;
+        dialog.note.set(error ?? FRAME_VIEW_HINT, { wrong: !!error });
     }
 
     function show(handle) {
@@ -435,8 +430,6 @@ function openFrameView(trim, firstEnd, small) {
     }
     frameView = { redraw: draw };
     draw();
-    // The kit starts the focus on the first field; the arrows should work straight away.
-    requestAnimationFrame(() => setTimeout(() => { if (!closed) thumbs[end].focus({ focusVisible: false }); }));
     dialog.closed.then(() => {
         closed = true;
         clearTimeout(waitTimer);

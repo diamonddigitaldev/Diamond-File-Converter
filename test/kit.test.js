@@ -242,6 +242,15 @@ test("text beside an icon is marked, so the kit levels the two", () => {
     assert.match(kitCss, /\.kit-beside-icon,\n\.btn > \.material-icons-round \+ span/, "a kit from before that does nothing with it");
 });
 
+test("the enlarged frame's dialog is the kit's own: its width, what it starts on and its line of help", () => {
+    const view = read("frame-view.js"), css = read("styles.css");
+    const options = /kit\.ui\.dialog\(\{[^]*?\n    \}\);/.exec(view)[0];
+    for (const option of [/\bwide: true/, /\bfocus: \(\) => thumbs\[end\]/, /\bnote: FRAME_VIEW_HINT/]) assert.match(options, option);
+    assert.match(css, /\.frame-dialog \{[^}]*--dialog-width:/);
+    assert.doesNotMatch(css, /frame-dialog[^{}]*\{[^}]*(user-select|max-width)|frame-dialog \.kit-dialog-footer/);
+    assert.doesNotMatch(view + read("renderer.js") + css, /kit-gap/);
+});
+
 test("no icon can be selected or copied", () => {
     // The kit's rule covers its own class only, and !important in the app's would beat it.
     const kitCss = fs.readFileSync(require.resolve("@diamonddigitaldev/electron-kit/css/kit.css"), "utf8");
