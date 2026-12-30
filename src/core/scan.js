@@ -87,8 +87,8 @@ async function scanPaths(inputPaths, options = {}) {
         const dirs = [];
         for (const entry of entries) {
             if (truncated) return;
-            if (unfinished(entry.name)) continue;
             const full = path.join(dir, entry.name);
+            if (unfinished(entry.name)) { skipped.push({ path: full, reason: "unfinished" }); continue; }
 
             if (entry.isDirectory()) {
                 dirs.push(full);

@@ -783,12 +783,19 @@ test("a trim of a file that runs faster than it states keeps every frame, to the
     // One that states its rate rightly is left at it, however its frames jitter.
     for (const name of ["even.mp4", "ntsc.mp4", "sixty.mp4", "jitter.mkv"]) {
         const right = await clip(name);
-        for (const end of [1.1, 1.13, 1.17, 1.2, 1.24]) {
+        for (const end of [1.1, 1.13, 1.17, 1.2, 1.24, right.duration - 0.02, right.duration - 0.05, right.duration - 0.09, null]) {
             const job = createJob({ inputPath: right.inputPath, targetExt: "mp4", trim: { start: 0.4, end } });
             job.inputMeta = { duration: right.duration, video: { fps: right.fps, tickRate: right.fps } };
             await readKeptEnds(ffmpeg, job);
             assert.equal(job.trim.kept.quick, undefined, `${name} to ${end}`);
         }
+    }
+    // A burst at the trim's end isn't the pace of the rest: only a source that states over 60 goes past it.
+    for (const [tickRate, rate] of [[30, "60"], [100, "167"]]) {
+        const job = createJob({ inputPath: "a.mkv", targetExt: "avi", trim: { start: 0.4, end: 1.2 } });
+        job.inputMeta = { duration: 2, video: { fps: tickRate, tickRate } };
+        job.trim.kept = { first: 0, last: 0.8, until: 0.82, quick: 167 };
+        assert.match(buildArgs(job, { outputPath: "a.avi" }).join(" "), new RegExp(`fps=${rate}\\b`), `states ${tickRate}`);
     }
     // At a steady rate, one that's over 60 keeps as many as it can.
     const faster = await clip("faster.mkv");

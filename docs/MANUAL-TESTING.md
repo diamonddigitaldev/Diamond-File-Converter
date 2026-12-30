@@ -3340,7 +3340,7 @@ You need a short video, an FLV or AVI and a video of several minutes.
 - [ ] Do the same with a join, and with a video set to **PNG**. Nothing unfinished
       is left.
 - [ ] While the long video converts, press **Add Folder** and choose its folder. The
-      `.dfc-partial` file isn't added.
+      `.dfc-partial` file isn't added, and is listed as skipped.
 - [ ] Open a trim's picture enlarged. The arrow keys move it a frame at a time straight
       away. Type `9:99` as the time and press Enter. The line beside **Done** says
       what's wrong, in red.

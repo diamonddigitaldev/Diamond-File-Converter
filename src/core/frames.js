@@ -123,15 +123,18 @@ function keeper({ clock, startMicros }, start, end, held = false) {
 const secondsOf = (tick, { clock, startMicros }) => (tick * clock.num) / clock.den - startMicros / 1e6;
 
 /**
- * How long three frames in a row usually take, as { n, span }, or as many as
- * there are. Three, as a file may keep times to the millisecond, and usually,
- * as a phone's or a camera's can each be a few out. Null for a single frame.
+ * How long three frames in a row usually take, as { n, span, margin }, or as
+ * many as there are. Three, as a file may keep times to the millisecond, and
+ * usually, as a phone's or a camera's can each be a few out. Where too few are
+ * left to say what's usual, it's the longest, with a wider margin. Null for a
+ * single frame.
  */
 function paceOf(frames, read) {
     const n = Math.min(3, frames.length - 1);
     if (n < 1 || !read.clock) return null;
     const spans = frames.slice(n).map((f, i) => ((f.tick - frames[i].tick) * read.clock.num) / read.clock.den);
-    return { n, span: spans.sort((a, b) => a - b)[Math.floor((spans.length - 1) / 2)] };
+    spans.sort((a, b) => a - b);
+    return spans.length < 3 ? { n, span: spans.at(-1), margin: 0.9 } : { n, span: spans[Math.floor((spans.length - 1) / 2)], margin: 0.97 };
 }
 
 const floorMs = (seconds) => Math.max(0, Math.floor(seconds * 1000 + 1e-3) / 1000);
@@ -186,7 +189,7 @@ async function heldOver(ffmpegPath, { inputPath, start, end }, deadline) {
  *   none: boolean,    // ... known for certain, not for want of looking further
  *   opens: boolean,   // frames[0] is the source's first
  *   closes: boolean,  // the last of frames is the source's last
- *   pace: null | { n: number, span: number },   // the seconds n frames take around there
+ *   pace: null | { n: number, span: number, margin: number },   // the seconds n frames take around there
  * }>}  A frame's `point` is where this end of the trim goes to make it the one
  *      kept: null for the end of the source.
  */
@@ -338,8 +341,8 @@ async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps, tickRate }
     const before = last.frames[last.index - 1];
     const ordinary = Math.min(1 / fps, ending.length || Infinity, before ? ending.time - before.time : Infinity);
     const lead = held ? Math.round((start - floorMs(first.frames[first.index].time)) * 1000) / 1000 : 0;
-    const { n, span } = last.pace ?? {};
-    const quick = tickRate > 0 && (n / (span + 0.001)) * 0.97 > tickRate ? Math.min(MAX_RATE, Math.ceil(n / span)) : null;
+    const { n, span, margin } = last.pace ?? {};
+    const quick = tickRate > 0 && (n / (span + 0.001)) * margin > tickRate ? Math.min(MAX_RATE, Math.ceil(n / span)) : null;
     return { none: false, kept: { first: from(first), last: from(last), until: from(last) + Math.max(ordinary, shown), ...(lead > 0 ? { lead } : {}), ...(quick ? { quick } : {}) } };
 }
 

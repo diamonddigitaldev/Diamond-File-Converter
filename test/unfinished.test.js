@@ -144,10 +144,28 @@ test("unfinished: a folder of frames that can't take the old one's place leaves 
     assert.equal(cancelled.status, STATUS.CANCELLED);
     assert.deepEqual([files(h.dir), files(old)], [["clip", "clip.mov"], ["frame_%06d.png"]]);
 
-    // And never let go, the error says where both are.
-    refusals = Infinity;
-    const stuck = h.convert("clip.mov", frames);
+    // Quitting waits for it too.
+    refusals = 3;
+    h.convert("clip.mov", frames);
     h.children[3].succeed();
+    assert.deepEqual(files(h.dir), ["clip.dfc-old", "clip.dfc-partial", "clip.mov"]);
+    h.runner.cancelAll();
+    await wait(600);
+    assert.deepEqual([files(h.dir), files(old)], [["clip", "clip.mov"], ["frame_%06d.png"]]);
+    h.runner.start();
+
+    // Never let go, cancelling says where the old one is.
+    refusals = Infinity;
+    const lost = h.convert("clip.mov", frames);
+    h.children[4].succeed();
+    h.runner.cancel(lost.id);
+    await wait(2500);
+    assert.deepEqual([lost.status, lost.error, files(h.dir)], [STATUS.ERROR, "Cancelled, but the old folder is now clip.dfc-old.", ["clip.dfc-old", "clip.mov"]]);
+    renameSync(path.join(h.dir, "clip.dfc-old"), old);
+
+    // And without cancelling, the error says where both are.
+    const stuck = h.convert("clip.mov", frames);
+    h.children[5].succeed();
     await wait(2500);
     assert.equal(stuck.error, "Couldn't replace the existing file. The new one is saved as clip.dfc-partial. The old one is clip.dfc-old.");
     assert.deepEqual(files(h.dir), ["clip.dfc-old", "clip.dfc-partial", "clip.mov"]);
@@ -180,7 +198,9 @@ test("unfinished: adding a folder passes over what isn't finished, and what's ad
     }
     for (const file of ["clip.mov", "clip.dfc-partial.mp4", "clip.dfc-partial (1).mp4", "about dfc-partial.mp4"]) fs.writeFileSync(path.join(dir, file), "");
     const found = await scanPaths([dir]);
-    assert.deepEqual([found.files.map(file => path.basename(file)).sort(), found.skipped], [["about dfc-partial.mp4", "clip.mov"], []]);
+    assert.deepEqual(found.files.map(file => path.basename(file)).sort(), ["about dfc-partial.mp4", "clip.mov"]);
+    assert.deepEqual(new Set(found.skipped.map(item => `${path.basename(item.path)} ${item.reason}`)),
+        new Set(["clip.dfc-old (1)", "clip.dfc-partial", "clip.dfc-partial (1).mp4", "clip.dfc-partial.mp4"].map(name => `${name} unfinished`)));
     assert.equal((await scanPaths([path.join(dir, "clip.dfc-partial.mp4")])).files.length, 1);
 });
 

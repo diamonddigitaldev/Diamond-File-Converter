@@ -370,15 +370,23 @@ class JobRunner extends EventEmitter {
             this._pump();
         });
 
-        let giveUpAt = null, again = null;
+        let giveUpAt = null, putBackBy = null, again = null;
         const complete = (code) => {
             clearTimeout(again);
             this.active.delete(job.id);
 
             if (entry.cancelled || this._cancelledAll) {
-                putBack(entry);
                 this._cleanupPartial(writePath);
-                this._finish(job, { status: STATUS.CANCELLED });
+                const back = putBack(entry);
+                putBackBy ??= performance.now() + SAVE_FOR_MS;
+                if (!back && performance.now() < putBackBy) {
+                    entry.complete = () => complete(code);
+                    this.active.set(job.id, entry);
+                    again = setTimeout(entry.complete, SAVE_AGAIN_MS);
+                    return;
+                }
+                this._finish(job, back ? { status: STATUS.CANCELLED }
+                    : { status: STATUS.ERROR, error: `Cancelled, but the old folder is now ${path.basename(entry.aside)}.` });
             } else if (code === 0 && /Output file is empty, nothing was encoded/.test(entry.stderr)) {
                 // ffmpeg calls this a success, and can leave a file nothing opens.
                 this._cleanupPartial(writePath);
@@ -406,9 +414,9 @@ class JobRunner extends EventEmitter {
                     const back = putBack(entry);
                     this._finish(job, {
                         status: STATUS.ERROR,
-                        error: !kept ? `Couldn't save the file: ${err.message}`
-                            : `${replaces ? "Couldn't replace the existing file. The new one is" : "Couldn't rename the finished file. It's"} saved as ${path.basename(writePath)}.`
-                                + (back ? "" : ` The old one is ${path.basename(entry.aside)}.`),
+                        error: (!kept ? "Couldn't save the file: ffmpeg finished without writing anything."
+                            : `${replaces ? "Couldn't replace the existing file. The new one is" : "Couldn't rename the finished file. It's"} saved as ${path.basename(writePath)}.`)
+                            + (back ? "" : ` The old one is ${path.basename(entry.aside)}.`),
                     });
                     this._pump();
                     return;

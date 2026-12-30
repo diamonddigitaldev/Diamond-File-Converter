@@ -540,7 +540,12 @@ function steadyRate(job) {
     const most = target?.ext === "gif" ? STEADY_IMAGE_FPS : Infinity;
     if (job.video?.fps) return Math.min(job.video.fps, most);
     if (!ratesItself(job) || keepsTimes(job)) return null;
-    if (losesFrames(job)) return target.kind === formats.KIND.IMAGE ? STEADY_IMAGE_FPS : Math.max(STEADY_FPS, job.trim?.kept?.quick ?? 0);
+    if (losesFrames(job)) {
+        if (target.kind === formats.KIND.IMAGE) return STEADY_IMAGE_FPS;
+        // Its pace was read at the trim's end alone, where a short burst can
+        // pass for it: only a source that states over 60 goes by it.
+        return job.inputMeta?.video?.tickRate > STEADY_FPS ? Math.max(STEADY_FPS, job.trim?.kept?.quick ?? 0) : STEADY_FPS;
+    }
     const { fps, tickRate } = job.inputMeta?.video ?? {};
     if (Math.max(fps || 0, tickRate || 0) > most) return most;
     if (!(job.trim?.kept?.lead > 0)) return null;
