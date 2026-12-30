@@ -224,10 +224,13 @@ test("where the sound runs on, the last frame is still the last picture", { skip
     assert.equal(none.index, -1);
 });
 
-test("a trim between two frames keeps none, and says so", { skip }, async () => {
-    const trim = { start: 1.21, end: 1.23 };
-    assert.equal((await shown(await clip("even.mp4"), "start", trim)).index, -1);
-    assert.equal((await shown(await clip("even.mp4"), "end", trim)).index, -1);
+test("a trim between two frames keeps the one that's up", { skip }, async () => {
+    const source = await clip("even.mp4"), trim = { start: 1.21, end: 1.23 };
+    for (const which of ["start", "end"]) {
+        const { frames, index } = await shown(source, which, trim);
+        assert.equal(await numberOf(frames[index]), 30, which);
+    }
+    for (const targetExt of ["mp4", "gif", "avi"]) assert.deepEqual([...new Set(await exported(source, trim, { targetExt }))], [30], targetExt);
 });
 
 test("a single frame with no position asked for is shown as the one written", { skip }, async () => {
@@ -355,13 +358,72 @@ test("a held ending keeps its length whatever rate the source states", { skip },
     assert.deepEqual(short, []);
 });
 
-test("a trim that starts while a picture is held opens on its first frame at once", { skip }, async () => {
-    // Bursts of twelve start at 0.98 and 1.96. The second trim keeps only the first frame of one.
-    // The other clip states its real rate, which MP4 and MOV fill with repeats.
+/** When each frame of a clip comes up, by its number, read from the start with nothing skipped. */
+async function timesOf({ inputPath }) {
+    const { stderr } = await runToEnd(["-i", inputPath, "-map", "0:v:0", "-vf", "showinfo", "-fps_mode", "passthrough", "-f", "null", "-"]);
+    return [...stderr.matchAll(/pts_time:\s*([\d.]+)/g)].map(([, at]) => Number(at));
+}
+
+test("a trim that starts while a picture is held opens on that picture, for as long as it's still up", { skip }, async () => {
+    const wrong = [];
+    for (const [name, trims] of [
+        ["held.mp4", [{ start: 1.5, end: 4.6 }, { start: 3.9, end: null }, { start: 1.5, end: 3.5 }]],
+        ["reordered.mp4", [{ start: 2.2, end: 5 }]],
+        ["clocked.mp4", [{ start: 2, end: 4 }, { start: 1.9, end: 2.5 }]],
+        ["rushed.mp4", [{ start: 0.3, end: 1.5 }]],
+        ["settles.mp4", [{ start: 3.6, end: 4.8 }]],
+    ]) {
+        const source = await clip(name);
+        const times = await timesOf(source);
+        for (const trim of trims) {
+            const up = times.findLastIndex(at => at <= trim.start);
+            const change = (times[up + 1] ?? Infinity) - trim.start;
+            const wanted = (trim.end ?? source.duration) - trim.start;
+            const { frames, index, held } = await shown(source, "start", trim);
+            assert.deepEqual([held, await numberOf(frames[index])], [true, up], `${name} ${trim.start}, shown`);
+            for (const [targetExt, video] of [["mp4"], ["mov"], ["mkv"], ["webm"], ["flv"], ["avi"], ["wmv"], ["gif"], ["mkv", { codec: "mpeg4" }], ["mp4", { fps: 30 }], ["gif", { fps: 10 }]]) {
+                const out = path.join(dir, `up-${exports_++}`), file = `${out}.${targetExt}`;
+                const numbers = await exported(source, trim, { targetExt, video, out });
+                const changes = numbers.findIndex(n => n !== up);
+                const length = await lengthOf(file);
+                const at = changes === -1 ? null : (await timesOf({ inputPath: file }))[changes];
+                const label = `${name} ${trim.start}–${trim.end} ${targetExt} ${JSON.stringify(video)}`;
+                if (numbers[0] !== up || (change < wanted ? !(Math.abs(at - change) < 0.11) : at !== null) || !(Math.abs(length - wanted) < 0.2)) {
+                    wrong.push(`${label}: opens on ${numbers[0]}, not ${up}; changes at ${at}, not ${change}; ${length}s, not ${wanted}s`);
+                }
+            }
+            const pictures = await exported(source, trim, { targetExt: "png", mode: "frames" });
+            assert.equal(pictures[0], up, `${name} ${trim.start}, images`);
+            assert.deepEqual(await exported(source, { start: trim.start, end: null }, { targetExt: "png", mode: "thumbnail" }), [up], `${name} ${trim.start}, one frame`);
+
+            const part = { ...source, trim, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
+            const job = { join: { strategy: "filter", clips: [part, { ...part }], output: { ext: "mp4", video: { crf: 8 } } } };
+            await readKeptEnds(ffmpeg, job);
+            const outputPath = path.join(dir, `up-${exports_++}.mp4`);
+            const { status, stderr } = await runToEnd(buildJoinArgs(job.join, { outputPath, progress: false }));
+            assert.equal(status, 0, stderr.slice(-400));
+            const joined = await numbersIn(outputPath);
+            if (joined[0] !== up || !(Math.abs(await lengthOf(outputPath) - 2 * wanted) < 0.2)) wrong.push(`${name} ${trim.start} joined: opens on ${joined[0]}, not ${up}; ${await lengthOf(outputPath)}s`);
+        }
+    }
+    assert.deepEqual(wrong, []);
+});
+
+test("a trim that starts just before the next picture opens on that one", { skip }, async () => {
+    const source = await clip("held.mp4");
+    const next = (await timesOf(source))[31];
+    for (const [before, number] of [[0.09, 31], [0.12, 30], [0, 31]]) {
+        assert.equal((await exported(source, { start: Math.floor((next - before) * 1000) / 1000, end: null }))[0], number, `${before}s before it`);
+    }
+});
+
+test("a trim that starts while a picture is held opens at once, with sound or without", { skip }, async () => {
+    // Bursts of twelve start at 0.98 and 1.96, after a picture held from the last one.
+    // The second trim keeps that picture and only the first frame of a burst.
     for (const [name, trim, count, exts] of [
-        ["rushed.mp4", { start: 0.3, end: 1.5 }, 12, ["mp4", "mov", "mkv", "webm", "flv"]],
-        ["rushed.mp4", { start: 0.3, end: 0.983 }, 1, ["mp4", "mov", "mkv", "webm", "flv"]],
-        ["held.mp4", { start: 2, end: 5 }, 19, ["mkv", "webm", "flv"]],
+        ["rushed.mp4", { start: 0.3, end: 1.5 }, 13, ["mp4", "mov", "mkv", "webm", "flv"]],
+        ["rushed.mp4", { start: 0.3, end: 0.983 }, 2, ["mp4", "mov", "mkv", "webm", "flv"]],
+        ["held.mp4", { start: 2, end: 5 }, 20, ["mp4", "mov", "mkv", "webm", "flv"]],
     ]) {
         const source = await clip(name);
         for (const targetExt of exts) {
@@ -371,7 +433,7 @@ test("a trim that starts while a picture is held opens on its first frame at onc
             const args = buildArgs(job, { outputPath: path.join(dir, `opens-${exports_++}.${targetExt}`), progress: false });
             // With sound, or the file would simply start at its first frame.
             const sound = ["-f", "lavfi", "-t", String(trim.end - trim.start), "-i", "anullsrc=r=48000"];
-            args.splice(args.indexOf("-i") + 2, 0, ...sound);
+            args.splice(args.lastIndexOf(source.inputPath) + 1, 0, ...sound);
             const { status, stderr } = await runToEnd(args);
             assert.equal(status, 0, stderr.slice(-400));
             assert.equal((await numbersIn(args.at(-1))).length, count, targetExt);
@@ -506,9 +568,9 @@ test("clocked.mp4 keeps every frame in a join", { skip }, async () => {
 
 test("a trim with no picture in it is told apart from one with a picture", { skip }, async () => {
     for (const [name, trim, empty] of [
-        ["held.mp4", { start: 1.5, end: 3.5 }, true], ["reordered.mp4", { start: 1.5, end: 3.5 }, true],
-        ["tail.mp4", { start: 5, end: 7 }, true], ["tail.mp4", { start: 5, end: null }, true],
-        ["even.mp4", { start: 1.001, end: 1.03 }, true], ["even.mp4", { start: 1.001, end: 1.05 }, false],
+        ["held.mp4", { start: 1.5, end: 3.5 }, false], ["reordered.mp4", { start: 1.5, end: 3.5 }, false],
+        ["tail.mp4", { start: 5, end: 7 }, true], ["tail.mp4", { start: 5, end: null }, true], ["tail.mp4", { start: 3.7, end: 3.9 }, true],
+        ["even.mp4", { start: 1.001, end: 1.03 }, false], ["even.mp4", { start: 1.001, end: 1.05 }, false],
         ["held.mp4", { start: 1, end: 3.5 }, false], ["held.mp4", { start: 1.5, end: 4.3 }, false], ["tail.mp4", { start: 3, end: 7 }, false],
     ]) {
         const source = await clip(name);

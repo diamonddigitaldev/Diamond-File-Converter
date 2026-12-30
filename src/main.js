@@ -8,7 +8,7 @@ const formats = require("./core/formats");
 const { createJob, createJoinJob, validateJob, validateJoin, defaultModeFor, STATUS } = require("./core/job");
 const { JobRunner, defaultConcurrency } = require("./core/runner");
 const { Batches } = require("./core/batches");
-const { buildArgs, trimsPicture } = require("./core/ffmpeg-args");
+const { buildArgs, readsFrames } = require("./core/ffmpeg-args");
 const { framesAt, readKeptEnds } = require("./core/frames");
 const probe = require("./core/probe");
 const paths = require("./core/paths");
@@ -262,7 +262,7 @@ let reading = Promise.resolve();
  * is submitted at once, ahead of the runner's limit on how many run together.
  */
 function readKeptEndsInTurn(job) {
-    if (!job.join && !trimsPicture(job)) return null;
+    if (!job.join && !readsFrames(job)) return null;
     const stopped = () => batches.isCancelled(job.id);
     const mine = reading.then(() => (stopped() ? null : readKeptEnds(getFfmpegPath(), job, stopped)));
     reading = mine.catch(() => {});
@@ -453,8 +453,8 @@ kit.ipc.handle(IPC.JOB_PREVIEW, async (_event, spec) => {
         // will actually be written.
         const { outputPath } = paths.resolveOutputPath(job);
         // What's in the file changes what's run, trimmed or not.
-        if (job.mode === formats.MODE.TRANSCODE || trimsPicture(job)) job.inputMeta = await probe.probe(job.inputPath);
-        if (trimsPicture(job)) await readKeptEnds(getFfmpegPath(), job);
+        if (job.mode === formats.MODE.TRANSCODE || readsFrames(job)) job.inputMeta = await probe.probe(job.inputPath);
+        if (readsFrames(job)) await readKeptEnds(getFfmpegPath(), job);
         return { ok: true, errors: [], args: buildArgs(job, { outputPath, progress: false }) };
     } catch (err) {
         return { ok: false, errors: [err.message], args: [] };

@@ -32,7 +32,7 @@ childProcess.spawn = (_command, args) => {
 
 const job = require("../src/core/job");
 const { Batches } = require("../src/core/batches");
-const { trimsPicture } = require("../src/core/ffmpeg-args");
+const { readsFrames } = require("../src/core/ffmpeg-args");
 const { readKeptEnds } = require("../src/core/frames");
 
 /** main.js's own functions for a submitted job, with the runner replaced by a list. */
@@ -46,7 +46,7 @@ function submitting(read = readKeptEnds) {
     const exported = [];
     const batches = new Batches({ cancelInRunner() {}, ask: async () => ({ choice: "skip", all: false }) });
     const context = vm.createContext({
-        ...job, path, batches, trimsPicture, readKeptEnds: read,
+        ...job, path, batches, readsFrames, readKeptEnds: read,
         appSettings: () => ({ outputRouting: "alongside", outputDir: null, nameTemplate: "{name}", onConflict: "ask" }),
         probe: { probe: async () => ({ ok: false, error: "not asked for" }) },
         kit: { log: { warn() {}, error() {} } },
