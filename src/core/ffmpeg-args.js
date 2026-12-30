@@ -43,6 +43,10 @@ const STEADY_IMAGE_FPS = 50;
 // Seconds a trim can go without a picture before its sound is read on its own.
 const LATE_PICTURE = 0.1;
 const FROM_ZERO = "atrim=start=0";
+// An FLV takes no time earlier than its first packet's. Reordered frames start
+// below zero, and with few pictures a second the encoder holds them back until
+// the sound has already been written.
+const FLV_DTS = "max(DTS\\,0)";
 const DEFAULT_STILL_DURATION = 5; // seconds, for one image looped into a video
 
 /**
@@ -166,6 +170,7 @@ function buildArgs(job, opts = {}) {
         // it a frame. Where the rate isn't constant the frame is written once
         // with its length, which is cut.
         let length = null;
+        const flv = target.ext === "flv";
         if (span != null && hasPicture && mode === formats.MODE.TRANSCODE) {
             const { kept } = job.trim;
             const evened = kept && evensOut(job);
@@ -191,9 +196,11 @@ function buildArgs(job, opts = {}) {
             args.push("-bsf:v", `setts=pts=max(0\\,PTS-${early}):dts=if(N\\,max(DTS-${early}\\,PREV_OUTDTS+1)\\,0)`
                 + `:duration=max(1\\,${length ?? "DURATION"}-${early}*eq(N\\,0))`);
         } else if (job.trim?.start > 0 && hasPicture && mode === formats.MODE.TRANSCODE && !steadyRate(job)) {
-            args.push("-bsf:v", `setts=pts=PTS*gt(N\\,0):dts=if(N\\,DTS\\,min(DTS\\,0)):duration=${length ?? "DURATION"}+PTS*eq(N\\,0)`);
+            args.push("-bsf:v", `setts=pts=PTS*gt(N\\,0):dts=${flv ? FLV_DTS : "if(N\\,DTS\\,min(DTS\\,0))"}:duration=${length ?? "DURATION"}+PTS*eq(N\\,0)`);
         } else if (length) {
-            args.push("-bsf:v", `setts=pts=PTS:dts=DTS:duration=${length}`);
+            args.push("-bsf:v", `setts=pts=PTS:dts=${flv ? FLV_DTS : "DTS"}:duration=${length}`);
+        } else if (flv) {
+            args.push("-bsf:v", `setts=pts=PTS:dts=${FLV_DTS}`);
         }
     }
 
@@ -322,6 +329,7 @@ function buildJoinArgs(spec, opts = {}) {
                 args.push("-preset", spec.output.video.preset);
             }
             if (codec && NEEDS_YUV420P.has(codec)) args.push("-pix_fmt", "yuv420p");
+            if (target.ext === "flv") args.push("-bsf:v", `setts=pts=PTS:dts=${FLV_DTS}`);
         }
         if (wantsAudio) {
             const codec = spec.output?.audio?.codec ?? target.defaultAudioCodec;
