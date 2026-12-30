@@ -31,7 +31,7 @@ function getFfprobePath() {
 function probe(inputPath) {
     return new Promise((resolve) => {
         if (!ffprobePath) {
-            resolve({ ok: false, error: "ffprobe path has not been configured.", inputPath });
+            resolve({ ok: false, error: "ffprobe path hasn't been configured.", inputPath });
             return;
         }
 
@@ -48,7 +48,7 @@ function probe(inputPath) {
                 try {
                     result = normalise(JSON.parse(stdout), inputPath);
                 } catch (parseErr) {
-                    resolve({ ok: false, error: `Could not parse ffprobe output: ${parseErr.message}`, inputPath });
+                    resolve({ ok: false, error: `Couldn't parse ffprobe output: ${parseErr.message}`, inputPath });
                     return;
                 }
                 // A moving picture with no duration (an animated GIF): count its frames.

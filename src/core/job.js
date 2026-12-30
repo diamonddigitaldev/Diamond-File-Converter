@@ -297,38 +297,38 @@ function validateJob(job) {
     const errors = [];
 
     if (!job.inputPath) errors.push("Job has no input path.");
-    if (!job.sourceExt) errors.push("Input file type is not recognised.");
+    if (!job.sourceExt) errors.push("Input file type isn't recognised.");
     if (!job.output?.ext) errors.push("Job has no target format.");
 
     if (job.sourceExt && job.output?.ext) {
         if (!formats.canConvert(job.sourceExt, job.output.ext)) {
-            errors.push(`Cannot convert ${job.sourceExt} to ${job.output.ext}.`);
+            errors.push(`Can't convert ${job.sourceExt} to ${job.output.ext}.`);
         } else if (job.mode && !formats.allowedModes(job.sourceExt, job.output.ext).includes(job.mode)) {
-            errors.push(`Mode "${job.mode}" is not valid for ${job.sourceExt} to ${job.output.ext}.`);
+            errors.push(`Mode "${job.mode}" isn't valid for ${job.sourceExt} to ${job.output.ext}.`);
         }
     }
 
     const target = job.output?.ext ? formats.getFormat(job.output.ext) : null;
 
     if (job.video?.mode === STREAM_MODE.COPY && target && !target.supportsStreamCopy) {
-        errors.push(`${target.label} does not support copying the video stream.`);
+        errors.push(`${target.label} doesn't support copying the video stream.`);
     }
     if (job.audio?.mode === STREAM_MODE.COPY && target && !target.supportsStreamCopy) {
-        errors.push(`${target.label} does not support copying the audio stream.`);
+        errors.push(`${target.label} doesn't support copying the audio stream.`);
     }
     if (job.video?.mode === STREAM_MODE.DROP && job.audio?.mode === STREAM_MODE.DROP) {
         errors.push("Both video and audio are set to be dropped, so there is nothing to write.");
     }
 
     if (job.video?.codec && target?.videoCodecs && !target.videoCodecs.includes(job.video.codec)) {
-        errors.push(`${target.label} does not support the video codec "${job.video.codec}".`);
+        errors.push(`${target.label} doesn't support the video codec "${job.video.codec}".`);
     }
     if (job.audio?.mode === STREAM_MODE.ENCODE && job.audio?.codec && target?.audioCodecs && !target.audioCodecs.includes(job.audio.codec)) {
-        errors.push(`${target.label} does not support the audio codec "${job.audio.codec}".`);
+        errors.push(`${target.label} doesn't support the audio codec "${job.audio.codec}".`);
     }
 
     const { start, end } = job.trim ?? {};
-    if (start !== null && start !== undefined && start < 0) errors.push("Trim start cannot be negative.");
+    if (start !== null && start !== undefined && start < 0) errors.push("Trim start can't be negative.");
     if (start != null && end != null && end <= start) errors.push("Trim end must be after trim start.");
 
     if (job.output?.routing === OUTPUT_ROUTING.FIXED && !job.output.dir) {

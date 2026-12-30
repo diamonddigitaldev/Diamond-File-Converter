@@ -297,7 +297,7 @@ class JobRunner extends EventEmitter {
         try {
             paths.ensureParentDir(writePath, isDirectory);
         } catch (err) {
-            this._finish(job, { status: STATUS.ERROR, error: `Could not create the output folder: ${err.message}` });
+            this._finish(job, { status: STATUS.ERROR, error: `Couldn't create the output folder: ${err.message}` });
             this._pump();
             return;
         }
@@ -365,7 +365,7 @@ class JobRunner extends EventEmitter {
             this.active.delete(job.id);
             this._cleanupTemp(entry.tempDir);
             this._cleanupPartial(writePath);
-            this._finish(job, { status: STATUS.ERROR, error: `Could not start ffmpeg: ${err.message}` });
+            this._finish(job, { status: STATUS.ERROR, error: `Couldn't start ffmpeg: ${err.message}` });
             this._pump();
         });
 
@@ -396,7 +396,7 @@ class JobRunner extends EventEmitter {
                         return;
                     }
                     this._cleanupPartial(writePath);
-                    this._finish(job, { status: STATUS.ERROR, error: `${replaces ? "Could not replace the existing file" : "Couldn't save the file"}: ${err.message}` });
+                    this._finish(job, { status: STATUS.ERROR, error: `${replaces ? "Couldn't replace the existing file" : "Couldn't save the file"}: ${err.message}` });
                     this._pump();
                     return;
                 }

@@ -192,7 +192,7 @@ async function ingestPaths(inputPaths) {
         reportIngest({ added, skipped, duplicates, truncated: result.truncated, found: result.files.length });
 
         for (const err of result.errors ?? []) {
-            kit.ui.toast(`Could not read ${p.basename(err.path)}: ${err.error}`, { type: "danger" });
+            kit.ui.toast(`Couldn't read ${p.basename(err.path)}: ${err.error}`, { type: "danger" });
         }
     } catch (_) {
         // The scan itself failed, so folders cannot be expanded. Queue whatever
@@ -1813,7 +1813,7 @@ async function addJoinPaths(inputPaths) {
             found: result.files.length,
         });
         for (const err of result.errors ?? []) {
-            kit.ui.toast(`Could not read ${p.basename(err.path)}: ${err.error}`, { type: "danger" });
+            kit.ui.toast(`Couldn't read ${p.basename(err.path)}: ${err.error}`, { type: "danger" });
         }
     } catch (_) {
         // The scan itself failed, so folders cannot be expanded. List whatever
@@ -1942,7 +1942,7 @@ function buildJoinRow(clip, index) {
     toggle.type = "button";
     toggle.className = `btn btn-sm join-trim-toggle d-inline-flex align-items-center gap-1 ${open ? "btn-secondary" : "btn-outline-secondary"}`;
     toggle.disabled = !canTrim;
-    toggle.title = canTrim ? "" : "Duration is not known for this file, so it cannot be trimmed.";
+    toggle.title = canTrim ? "" : "Duration isn't known for this file, so it can't be trimmed";
     toggle.setAttribute("aria-expanded", String(open));
     toggle.append(
         Object.assign(document.createElement("span"), {
