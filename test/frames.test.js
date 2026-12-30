@@ -85,11 +85,11 @@ const CLIPS = {
     // Twelve frames at 240 a second, then a hold, over and over.
     "rushed.mp4": { rate: "25", fps: 13, tickRate: 240, codec: ["-vf", "settb=1/90000,setpts='(N/240+floor(N/12)*0.93)/TB'",
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000"] },
-    // Stiller: a short burst, then a frame every eight seconds or so.
     // Ends on a burst whose last frame is held for two seconds.
     "settles.mp4": { rate: "25", fps: 17, tickRate: 240, codec: ["-vf", "settb=1/90000,setpts='if(lt(N,78),N*0.04,3.12+(N-78)/240)/TB'",
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "0", "-video_track_timescale", "90000",
         "-bsf:v", "setts=pts=PTS:dts=DTS:duration=if(gte(N\\,89)\\,2/TB\\,DURATION)"] },
+    // Stiller: a short burst, then a frame every eight seconds or so.
     "sparse.mp4": { rate: "25", fps: 0.6, codec: ["-frames:v", "20", "-vf", "settb=1/90000,setpts='if(lt(N,15),N*0.04,0.6+(N-15)*7.8)/TB'",
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-video_track_timescale", "90000"] },
     // The sound runs on for four seconds without a picture.

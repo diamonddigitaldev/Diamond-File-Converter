@@ -479,3 +479,30 @@ test("runner: a failed Replace keeps the file it would have replaced", async () 
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test("runner: a conversion ffmpeg can't time says so from the start, and others don't", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dfc-runner-"));
+    try {
+        for (const [video, expected] of [[{ fps: 27, tickRate: 240 }, [null, 100]], [{ fps: 25, tickRate: 25 }, [100]]]) {
+            const runner = new JobRunner({
+                ffmpegPath: "ffmpeg",
+                spawn: () => {
+                    const child = fakeChild();
+                    setImmediate(() => child.emit("close", 0));
+                    return child;
+                },
+            });
+            const seen = [];
+            runner.on("progress", ({ percent }) => seen.push(percent));
+            const job = createJob({ inputPath: path.join(dir, "a.mp4"), targetExt: "webp", mode: "transcode" });
+            job.inputMeta = { ok: true, duration: 10, hasVideo: true, video };
+            const idle = new Promise(resolve => runner.on("idle", resolve));
+            runner.enqueueAll([job]);
+            runner.start();
+            await idle;
+            assert.deepEqual(seen, expected);
+        }
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
