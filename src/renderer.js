@@ -131,7 +131,7 @@ const SKIP_REASONS = {
     "unsupported":  "not a supported format",
     "not-included": "turned off in folder options",
     "excluded":     "turned off in folder options",
-    "unfinished":   "an unfinished conversion",
+    "unfinished":   "a temporary file",
 };
 
 /** The rows behind "Show Them": each file's name, and why it was skipped. The kit shows the first 50. */

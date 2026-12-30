@@ -99,6 +99,8 @@ const CLIPS = {
     "wrong.mkv": { rate: "25", fps: 25, tickRate: 25, codec: [...X264, "-bf", "0", "-bsf:v", "setts=time_base=1/90000:pts=N*3000:dts=N*3000:duration=3000"] },
     // 30 a second, with every fourth frame 5 ms late, as phones and cameras can be.
     "jitter.mkv": { rate: "30", fps: 30, tickRate: 30, codec: [...X264, "-bf", "0", "-bsf:v", "setts=time_base=1/90000:pts=N*3000+450*eq(mod(N\\,4)\\,3):dts=N*3000+450*eq(mod(N\\,4)\\,3)"] },
+    // Says 25, and runs at 27.5.
+    "slightly.mkv": { rate: "25", fps: 25, tickRate: 25, codec: [...X264, "-bf", "0", "-bsf:v", "setts=time_base=1/90000:pts=N*36000/11:dts=N*36000/11:duration=3272"] },
     // Says 100, and runs at 120.
     "faster.mkv": { rate: "100", fps: 100, tickRate: 100, codec: [...X264, "-bf", "0", "-bsf:v", "setts=time_base=1/90000:pts=N*750:dts=N*750:duration=750"] },
     // Two a second, and its clock ticks no faster.
@@ -197,7 +199,7 @@ const TRIMS = [
 test.describe("frames", { concurrency: 4 }, () => {
 
 // Not the two whose pictures hold for most of each second: some of these trims would fall inside a hold.
-for (const name of Object.keys(CLIPS).filter(n => !["sparse.mp4", "rushed.mp4", "sixty.mp4", "slides.avi", "slow.mp4", "late.mp4", "clicks.mp4", "jitter.mkv", "faster.mkv"].includes(n))) {
+for (const name of Object.keys(CLIPS).filter(n => !["sparse.mp4", "rushed.mp4", "sixty.mp4", "slides.avi", "slow.mp4", "late.mp4", "clicks.mp4", "jitter.mkv", "slightly.mkv", "faster.mkv"].includes(n))) {
     test(`${name}, the frames shown are the first and last in the file`, { skip }, async () => {
         const source = await clip(name);
         for (const [i, trim] of TRIMS.entries()) {
@@ -789,6 +791,14 @@ test("a trim of a file that runs faster than it states keeps every frame, to the
             await readKeptEnds(ffmpeg, job);
             assert.equal(job.trim.kept.quick, undefined, `${name} to ${end}`);
         }
+    }
+    // Nor does it take much, wherever the trim ends.
+    const slightly = await clip("slightly.mkv");
+    for (const end of [1.2, slightly.duration - 0.02, null]) {
+        const job = createJob({ inputPath: slightly.inputPath, targetExt: "mp4", trim: { start: 0.4, end } });
+        job.inputMeta = { duration: slightly.duration, video: { fps: 25, tickRate: 25 } };
+        await readKeptEnds(ffmpeg, job);
+        assert.equal(job.trim.kept.quick, 28, `slightly.mkv to ${end}`);
     }
     // A burst at the trim's end isn't the pace of the rest: only a source that states over 60 goes past it.
     for (const [tickRate, rate] of [[30, "60"], [100, "167"]]) {

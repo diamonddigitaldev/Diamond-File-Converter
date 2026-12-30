@@ -210,6 +210,9 @@ async function framesAt(ffmpegPath, request) {
 
     // A frame to spare on each side, since a point rarely sits right on one.
     let back = (around + (which === "end" ? 2.5 : around > 0 ? 1.5 : 0)) * step;
+    // Enough of them to tell how fast they come, where that's asked: at the
+    // source's end there are none after it to go by.
+    if (request.pace) back = Math.max(back, 8.5 * step);
     let ahead = (around + 2.5) * step;
     for (let tries = 0; tries < MAX_TRIES; tries++) {
         const from = floorMs(point - back);
@@ -327,7 +330,7 @@ async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps, tickRate }
     if (!first || stopped()) return { none: false, kept: null };
     const held = first.held && first.index >= 0;
     // A neighbour of the last one, to tell a frame held to the cut from the source's end.
-    const last = await framesAt(ffmpegPath, { ...request, which: "end", around: 1, heldFrom: held ? floorMs(first.frames[first.index].time) : null });
+    const last = await framesAt(ffmpegPath, { ...request, which: "end", around: 1, pace: true, heldFrom: held ? floorMs(first.frames[first.index].time) : null });
     if (!(first.index >= 0) || !(last?.index >= 0)) return { none: Boolean(first.none && last?.none), kept: null };
     // Frames before a start of 0:00 don't exist, so neither do negative times.
     const from = (reply) => Math.max(0, reply.frames[reply.index].time - start);

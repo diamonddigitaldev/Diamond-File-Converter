@@ -158,8 +158,15 @@ test("unfinished: a folder of frames that can't take the old one's place leaves 
     refusals = Infinity;
     const lost = h.convert("clip.mov", frames);
     h.children[4].succeed();
+    // Clearing up blocks while something has the new one open, so it's not done on every try.
+    const { rmSync } = fs;
+    let clearings = 0;
+    t.after(() => { fs.rmSync = rmSync; });
+    fs.rmSync = (target, ...rest) => { clearings += path.basename(target) === "clip.dfc-partial"; return rmSync(target, ...rest); };
     h.runner.cancel(lost.id);
     await wait(2500);
+    fs.rmSync = rmSync;
+    assert.equal(clearings, 2);
     assert.deepEqual([lost.status, lost.error, files(h.dir)], [STATUS.ERROR, "Cancelled, but the old folder is now clip.dfc-old.", ["clip.dfc-old", "clip.mov"]]);
     renameSync(path.join(h.dir, "clip.dfc-old"), old);
 

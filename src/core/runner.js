@@ -376,7 +376,9 @@ class JobRunner extends EventEmitter {
             this.active.delete(job.id);
 
             if (entry.cancelled || this._cancelledAll) {
-                this._cleanupPartial(writePath);
+                // Not on every try: it blocks while something has the file open.
+                const first = putBackBy === null;
+                if (first) this._cleanupPartial(writePath);
                 const back = putBack(entry);
                 putBackBy ??= performance.now() + SAVE_FOR_MS;
                 if (!back && performance.now() < putBackBy) {
@@ -385,6 +387,7 @@ class JobRunner extends EventEmitter {
                     again = setTimeout(entry.complete, SAVE_AGAIN_MS);
                     return;
                 }
+                if (!first) this._cleanupPartial(writePath);
                 this._finish(job, back ? { status: STATUS.CANCELLED }
                     : { status: STATUS.ERROR, error: `Cancelled, but the old folder is now ${path.basename(entry.aside)}.` });
             } else if (code === 0 && /Output file is empty, nothing was encoded/.test(entry.stderr)) {
