@@ -3307,7 +3307,7 @@ and a 60 fps video.
 
 ## AV1, early trims, quitting part-way and wording (2026-12-30)
 
-- **AV1 converts.** It failed on Windows. **Encoder preset** no longer shows for it.
+- **AV1 converts.** It failed on Windows. **Encoder preset** is greyed out for it.
 - **A trim from the first moments of an FLV or AVI keeps the right picture.** It
   could open much later, or on nothing.
 - **A trim of a file that states the wrong frame rate ends on the frame shown.**
@@ -3339,6 +3339,11 @@ You need a short video, an FLV or AVI and a video of several minutes.
       and there's no `.dfc-partial` file.
 - [ ] Do the same with a join, and with a video set to **PNG**. Nothing unfinished
       is left.
+- [ ] While the long video converts, press **Add Folder** and choose its folder. The
+      `.dfc-partial` file isn't added.
+- [ ] Open a trim's picture enlarged. The arrow keys move it a frame at a time straight
+      away. Type `9:99` as the time and press Enter. The line beside **Done** says
+      what's wrong, in red.
 - [ ] Add enough files to scroll the cards, the Join list and **Advanced Options**.
       Each scroll bar has a gap between it and what's beside it.
 - [ ] Press Ctrl+A and copy, then paste into a text editor. No icon names are in it,
