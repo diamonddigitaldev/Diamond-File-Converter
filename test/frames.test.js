@@ -975,7 +975,9 @@ test("a join of clips that state their rate rightly is written as it was", { ski
             const job = { join: { strategy: "filter", clips: [part, { ...part }], output: { ext: "mp4", video: {} } } };
             await readKeptEnds(ffmpeg, job);
             const rate = rateOf(buildJoinArgs(job.join, { outputPath: "a.mp4" }));
-            assert.equal(rate, tickRate > 210 ? 60 : source.fps, `${name} ${JSON.stringify(trim)}`);
+            // Film averages a little high over a file this short. It's 24.
+            const right = name === "pulldown.mp4" ? 24 : source.fps;
+            assert.equal(rate, tickRate > 210 ? 60 : right, `${name} ${JSON.stringify(trim)}`);
         }
     }
 });
@@ -1000,6 +1002,11 @@ test("a join keeps every frame of a recording with pauses, at no more than it ne
         }
     }
     assert.deepEqual(wrong, []);
+    // Film, whose average comes out a little high over a short file: it isn't sped up.
+    const film = { ...(await clip("pulldown.mp4")), fps: 24.304, trim: { start: null, end: null }, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
+    const films = { join: { strategy: "filter", clips: [film, { ...film }], output: { ext: "mp4", video: {} } } };
+    await readKeptEnds(ffmpeg, films);
+    assert.equal(rateOf(buildJoinArgs(films.join, { outputPath: "a.mp4" })), 24);
     // Five a second with a long pause, from a clock that says 1,000.
     const slow = path.join(dir, "slowly.mkv");
     await run(["-f", "lavfi", "-i", "testsrc2=s=64x64:r=5", "-frames:v", "60", ...X264, "-bf", "0",
@@ -1012,6 +1019,32 @@ test("a join keeps every frame of a recording with pauses, at no more than it ne
         const rate = rateOf(buildJoinArgs(job.join, { outputPath: "a.mp4" }));
         assert.ok(rate >= 5 && rate <= most, `at ${rate}, not up to ${most}`);
     }
+});
+
+test("a join's rate suits all its clips at once, and pictures that open between two of its frames", { skip }, async () => {
+    // Up to 11 ms out, with a pause every 30. The sound opens the file, and the picture 20 ms later.
+    const offset = path.join(dir, "offset.mp4");
+    const times = "N*3600+990*mod(N*7\\,5)/4+45000*floor(N/30)";
+    await run(["-f", "rawvideo", "-pix_fmt", "gray", "-s", `${WIDTH}x${HEIGHT}`, "-r", "25", "-i", "-", "-f", "lavfi", "-i", "sine=440:d=5", "-map", "0:v", "-map", "1:a",
+        ...X264, "-bf", "0", "-c:a", "aac", "-video_track_timescale", "90000", "-bsf:v", `setts=time_base=1/90000:pts=${times}+1800:dts=${times}+1800`, offset], numbered());
+    const paused = { inputPath: offset, duration: await lengthOf(offset), fps: 19.5, tickRate: 25, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
+    const ntsc = { ...(await clip("ntsc.mp4")), tickRate: 29.97, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
+    const clocked = { ...(await clip("clocked.mp4")), hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
+    const whole = { start: null, end: null };
+    const wrong = [];
+    for (const [label, clips] of [["alone", [{ ...paused, trim: whole }, { ...paused, trim: whole }]], ["trimmed", [{ ...paused, trim: { start: 0.39, end: 2.1 } }, { ...paused, trim: { start: 0.417, end: 1.9 } }]],
+        ["beside 29.97", [{ ...paused, trim: whole }, { ...ntsc, trim: whole }]], ["uneven, trimmed, beside 29.97", [{ ...clocked, trim: { start: 0.31, end: 1.7 } }, { ...ntsc, trim: whole }]]]) {
+        const job = { join: { strategy: "filter", clips, output: { ext: "mp4", video: { crf: 8 } } } };
+        await readKeptEnds(ffmpeg, job);
+        const outputPath = path.join(dir, `join-${exports_++}.mp4`);
+        const args = buildJoinArgs(job.join, { outputPath, progress: false });
+        const { status, stderr } = await runToEnd(args);
+        assert.equal(status, 0, stderr.slice(-400));
+        const numbers = (await numbersIn(outputPath)).filter((n, i, file) => n !== file[i - 1]);
+        const skipped = numbers.filter((n, i) => i > 0 && n > numbers[i - 1] + 1).length;
+        if (skipped > 0 || rateOf(args) > 60) wrong.push(`${label}: ${skipped} gaps in ${numbers.length} frames, at ${rateOf(args)}`);
+    }
+    assert.deepEqual(wrong, []);
 });
 
 test("clocked.mp4 keeps every frame in a join", { skip }, async () => {

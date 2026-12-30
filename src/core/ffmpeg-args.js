@@ -371,7 +371,8 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
     const width = spec.output?.video?.width ?? largest(clips, c => c.width);
     const height = spec.output?.video?.height ?? largest(clips, c => c.height);
     const fps = spec.output?.video?.fps
-        ?? largest([...clips.map(c => c.fps), ...clips.map(steadyClipRate)], fps => fps)
+        ?? spec.rate   // from the clips' frames (frames.js, joinRate())
+        ?? largest(clips, clipRate)
         ?? DEFAULT_ASSEMBLE_FPS;
     const rate = spec.output?.audio?.sampleRate ?? largest(clips, c => c.sampleRate) ?? 48000;
 
@@ -414,11 +415,10 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
     return chains.join(";");
 }
 
-/** The steady rate a clip in a join needs, where its average would leave frames out. Null where that will do. */
-function steadyClipRate(clip) {
-    if (clip.rate > 0) return clip.rate;
+/** The rate a clip in a join needs: its average, or a steady one where that would leave frames out. */
+function clipRate(clip) {
     const quick = clip.trim?.kept?.quick ?? clip.quick ?? 0;
-    return unevenlyTimed(clip) || quick > 0 ? steadyFor(clip.tickRate, quick) : null;
+    return Math.max(clip.fps ?? 0, unevenlyTimed(clip) || quick > 0 ? steadyFor(clip.tickRate, quick) : 0);
 }
 
 function largest(clips, pick) {
@@ -822,6 +822,7 @@ module.exports = {
     checksRate,
     checksClipRate,
     averagesLess,
+    clipRate,
     STEADY_FPS,
     readsFrames,
     frameTime,
