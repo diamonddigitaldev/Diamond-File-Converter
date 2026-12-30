@@ -339,6 +339,10 @@ class JobRunner extends EventEmitter {
             if (entry.cancelled || this._cancelledAll) {
                 this._cleanupPartial(writePath, isDirectory);
                 this._finish(job, { status: STATUS.CANCELLED });
+            } else if (code === 0 && /Output file is empty/.test(entry.stderr)) {
+                // ffmpeg calls this a success, and can leave a file nothing opens.
+                this._cleanupPartial(writePath, isDirectory);
+                this._finish(job, { status: STATUS.ERROR, error: "Nothing was converted. Try a longer trim." });
             } else if (code === 0) {
                 if (writePath !== outputPath) {
                     try {

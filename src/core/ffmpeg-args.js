@@ -513,7 +513,7 @@ function steadyRate(job) {
     // Every tick of the source's clock, and enough between them to change the
     // held picture on time.
     const rate = tickRate > 0 && tickRate <= 210 ? tickRate : Math.max(fps || 0, DEFAULT_ASSEMBLE_FPS);
-    return rate * Math.ceil(DEFAULT_ASSEMBLE_FPS / rate - 0.01);
+    return rate * Math.ceil(20 / rate - 0.01);
 }
 
 /** The rate packets are timed by where frames keep their own times. */
