@@ -509,9 +509,12 @@ function unevenlyTimed(video) {
     return video?.tickRate > 210 && video.fps < 70;
 }
 
-/** Would this conversion leave frames out, if ffmpeg chose its rate? */
+/**
+ * Would this conversion leave frames out, if ffmpeg chose its rate? It also does
+ * where a source states less than it runs at, which a trim's frames show.
+ */
 function losesFrames(job) {
-    return unevenlyTimed(job.inputMeta?.video) && ratesItself(job);
+    return (unevenlyTimed(job.inputMeta?.video) || job.trim?.kept?.quick === true) && ratesItself(job);
 }
 
 /** Does this conversion write a moving picture at no rate in particular? */

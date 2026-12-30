@@ -95,6 +95,8 @@ const CLIPS = {
         "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-video_track_timescale", "90000"] },
     // An ordinary 60 a second.
     "sixty.mp4": { rate: "60", fps: 60, tickRate: 60, codec: X264 },
+    // Says 25 a second, and runs at 30.
+    "wrong.mkv": { rate: "25", fps: 25, tickRate: 25, codec: [...X264, "-bf", "0", "-bsf:v", "setts=time_base=1/90000:pts=N*3000:dts=N*3000:duration=3000"] },
     // Two a second, and its clock ticks no faster.
     "slides.avi": { rate: "2", fps: 2, tickRate: 2, codec: ["-c:v", "mpeg4", "-q:v", "2"] },
     // Under two pictures a second, reordered.
@@ -261,7 +263,7 @@ test("a single frame with no position asked for is shown as the one written", { 
     assert.deepEqual(await exported(source, { start: 0, end: null }, { targetExt: "png", mode: "thumbnail" }), [0]);
 });
 
-for (const name of ["even.mp4", "ntsc.mp4", "uneven.mkv", "bursts.mp4", "coarse.avi", "tail.mp4", "held.mp4"]) {
+for (const name of ["even.mp4", "ntsc.mp4", "uneven.mkv", "bursts.mp4", "coarse.avi", "tail.mp4", "held.mp4", "wrong.mkv"]) {
     test(`${name} trimmed in a join starts and ends on the frames shown`, { skip }, async () => {
         const source = await clip(name);
         for (const trim of [...TRIMS, { start: 0.338, end: 0.815 }, { start: 0.868, end: 2.335 }, { start: null, end: 1.886 }]) {
@@ -754,6 +756,33 @@ test("an animated WebP of an unevenly timed recording plays at its real speed, h
                 for (const { n, ticks } of runs.slice(1, -1)) if (ticks > 25) assert.equal(n % 12, 11, `${label}: ${n} is held`);
             }
         }
+    }
+});
+
+test("a trim of a file that runs faster than it states keeps every frame, to the last one shown", { skip }, async () => {
+    const source = await clip("wrong.mkv");
+    const { stderr } = await runToEnd(["-i", source.inputPath]);
+    assert.match(stderr, /25 fps, 25 tbr/, "it does state 25");
+    const wrong = [];
+    for (const trim of [{ start: 0.4, end: 1.6 }, { start: null, end: 1.61 }, { start: 1.3, end: null }]) {
+        const [from, to] = await Promise.all(["start", "end"].map(async (which) => {
+            const { frames, index } = await shown(source, which, trim);
+            return numberOf(frames[index]);
+        }));
+        for (const [targetExt, video] of [["mp4"], ["mkv"], ["mov"], ["webm"], ["flv"], ["gif"], ["avi"], ["wmv"], ["mp4", { codec: "mpeg4" }]]) {
+            const numbers = await exported(source, trim, { targetExt, video });
+            const once = numbers.filter((n, i) => n !== numbers[i - 1]);
+            if (once[0] !== from || once.at(-1) !== to || once.length !== to - from + 1) wrong.push(`${trim.start}–${trim.end} ${targetExt} ${video?.codec ?? ""}: ${once.length} frames, ${once[0]} to ${once.at(-1)}, not ${from} to ${to}`);
+        }
+    }
+    assert.deepEqual(wrong, []);
+    // One that states its rate rightly is left at it.
+    for (const name of ["even.mp4", "ntsc.mp4", "sixty.mp4"]) {
+        const right = await clip(name);
+        const job = createJob({ inputPath: right.inputPath, targetExt: "mp4", trim: { start: 0.4, end: 1.2 } });
+        job.inputMeta = { duration: right.duration, video: { fps: right.fps, tickRate: right.fps } };
+        await readKeptEnds(ffmpeg, job);
+        assert.equal(job.trim.kept.quick, undefined, name);
     }
 });
 
