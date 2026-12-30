@@ -107,14 +107,15 @@ function buildArgs(job, opts = {}) {
         const takesSound = target.kind !== formats.KIND.IMAGE;
         const soundOnly = takesSound && (mode === formats.MODE.EXTRACT || videoMode === STREAM_MODE.DROP);
         const apart = takesSound && !soundOnly && soundApart(job);
-        if (apart) args.push("-an", "-sn");
+        // Subtitles come from the one that's read from the start itself.
+        if (apart) args.push("-an", ...(lead > 0 ? ["-sn"] : []));
         if (!soundOnly || !beforePicture(job)) {
             seekTo(seek - lead);
             if (span != null && !copying) args.push("-t", formatSeconds(span + lead));
             args.push("-i", job.inputPath);
         }
         if (apart || (soundOnly && beforePicture(job))) args.push(...soundInput(job));
-        if (apart) args.push("-map_chapters", "1");
+        if (apart && lead > 0) args.push("-map_chapters", "1");
         if (span != null && copying) args.push("-t", formatSeconds(span));
     }
 
@@ -193,7 +194,7 @@ function buildArgs(job, opts = {}) {
         // out by.
         if (lead > 0 && mode === formats.MODE.TRANSCODE && !steadyRate(job)) {
             const early = `${formatSeconds(lead)}/TB`;
-            args.push("-bsf:v", `setts=pts=max(0\\,PTS-${early}):dts=if(N\\,max(DTS-${early}\\,PREV_OUTDTS+1)\\,0)`
+            args.push("-bsf:v", `setts=pts=max(0\\,PTS-${early}):dts=if(N\\,max(DTS-${early}\\,PREV_OUTDTS+1)\\,${flv ? 0 : "min(DTS\\,0)"})`
                 + `:duration=max(1\\,${length ?? "DURATION"}-${early}*eq(N\\,0))`);
         } else if (job.trim?.start > 0 && hasPicture && mode === formats.MODE.TRANSCODE && !steadyRate(job)) {
             args.push("-bsf:v", `setts=pts=PTS*gt(N\\,0):dts=${flv ? FLV_DTS : "if(N\\,DTS\\,min(DTS\\,0))"}:duration=${length ?? "DURATION"}+PTS*eq(N\\,0)`);
@@ -212,6 +213,9 @@ function buildArgs(job, opts = {}) {
         args.push("-an");
     } else if (audioMode === STREAM_MODE.COPY) {
         args.push("-c:a", "copy");
+        // Copied sound starts where the seek landed, which can be a good while
+        // before the trim. With a copied picture they start there together.
+        if (start > 0 && (!copying || beforePicture(job))) args.push("-bsf:a", `noise=drop=lt(pts*tb\\,0)${span != null ? `+gte(pts*tb\\,${formatSeconds(span)})` : ""}`);
     } else {
         const codec = job.audio?.codec ?? target.defaultAudioCodec;
         if (codec) args.push("-c:a", codec);
@@ -445,7 +449,7 @@ function soundInput(source) {
     const { start, end } = source.trim;
     const until = end != null && end > start;
     if (beforePicture(source)) {
-        return ["-vn", ...(until ? ["-t", formatSeconds(end)] : []), "-itsoffset", `-${formatSeconds(start)}`, "-i", source.inputPath];
+        return ["-vn", "-sn", ...(until ? ["-t", formatSeconds(end)] : []), "-itsoffset", `-${formatSeconds(start)}`, "-i", source.inputPath];
     }
     return ["-vn", "-ss", formatSeconds(start), ...(until ? ["-t", formatSeconds(end - start)] : []), "-i", source.inputPath];
 }
@@ -505,7 +509,11 @@ function steadyRate(job) {
     if (losesFrames(job)) return target.kind === formats.KIND.IMAGE ? STEADY_IMAGE_FPS : STEADY_FPS;
     const { fps, tickRate } = job.inputMeta?.video ?? {};
     if (Math.max(fps || 0, tickRate || 0) > most) return most;
-    return job.trim?.kept?.lead > 0 ? sourceRate(job) : null;
+    if (!(job.trim?.kept?.lead > 0)) return null;
+    // Every tick of the source's clock, and enough between them to change the
+    // held picture on time.
+    const rate = tickRate > 0 && tickRate <= 210 ? tickRate : Math.max(fps || 0, DEFAULT_ASSEMBLE_FPS);
+    return rate * Math.ceil(DEFAULT_ASSEMBLE_FPS / rate - 0.01);
 }
 
 /** The rate packets are timed by where frames keep their own times. */

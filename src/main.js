@@ -453,7 +453,7 @@ kit.ipc.handle(IPC.JOB_PREVIEW, async (_event, spec) => {
         // will actually be written.
         const { outputPath } = paths.resolveOutputPath(job);
         // What's in the file changes what's run, trimmed or not.
-        if (job.mode === formats.MODE.TRANSCODE || readsFrames(job)) job.inputMeta = await probe.probe(job.inputPath);
+        if (job.mode !== formats.MODE.ASSEMBLE) job.inputMeta = await probe.probe(job.inputPath);
         if (readsFrames(job)) await readKeptEnds(getFfmpegPath(), job);
         return { ok: true, errors: [], args: buildArgs(job, { outputPath, progress: false }) };
     } catch (err) {
