@@ -3255,8 +3255,8 @@ written at their average one, which left frames out.
 - [ ] Convert it to AVI and WMV. Both play in full.
 - [ ] Convert a few seconds of it to GIF and open it in a browser. It plays at the
       right speed.
-- [ ] Convert a minute of it to WebP. The card says "Converting…" with
-      a sliding bar until it's done, and the app stays quick meanwhile.
+- [ ] Convert a minute of it to WebP. The card says "Converting…". Its bar
+      and the one at the bottom slide until it's done, and the app stays quick.
 - [ ] Trim it, note the last frame shown, and convert to MP4. The file ends on it.
 - [ ] Join it to another video. The part from the recording plays smoothly, with the
       sound in step to the end.

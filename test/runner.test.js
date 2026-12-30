@@ -483,12 +483,18 @@ test("runner: a failed Replace keeps the file it would have replaced", async () 
 test("runner: a conversion ffmpeg can't time says so from the start, and others don't", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dfc-runner-"));
     try {
-        for (const [video, expected] of [[{ fps: 27, tickRate: 240 }, [null, 100]], [{ fps: 25, tickRate: 25 }, [100]]]) {
+        for (const [video, expected] of [[{ fps: 27, tickRate: 240 }, [null, null, 100, 100]], [{ fps: 25, tickRate: 25 }, [0, 100, 100]]]) {
             const runner = new JobRunner({
                 ffmpegPath: "ffmpeg",
                 spawn: () => {
                     const child = fakeChild();
-                    setImmediate(() => child.emit("close", 0));
+                    child.stdout = Object.assign(new EventEmitter(), { setEncoding() {} });
+                    setImmediate(() => {
+                        // What ffmpeg reports once this encoder hands everything over.
+                        child.stdout.emit("data", "out_time_us=0\nprogress=continue\n");
+                        child.stdout.emit("data", "out_time_us=0\nprogress=end\n");
+                        child.emit("close", 0);
+                    });
                     return child;
                 },
             });
