@@ -8,6 +8,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { spawn } = require("child_process");
 const fs = require("fs");
+const net = require("net");
 const os = require("os");
 const path = require("path");
 
@@ -106,6 +107,9 @@ const CLIPS = {
     // Its picture says 30 inside, and it runs at 60 with half a second's pause after every 50.
     "paused.mp4": { rate: "30", fps: 45, tickRate: 60, codec: [...X264, "-bf", "0", "-video_track_timescale", "90000",
         "-bsf:v", "setts=time_base=1/90000:pts=N*1500+45000*floor(N/50):dts=N*1500+45000*floor(N/50):duration=1500"] },
+    // Film, 24 a second, each frame held for two and three sixtieths in turn.
+    "pulldown.mp4": { rate: "24", fps: 24.13, tickRate: 60, codec: [...X264, "-bf", "0", "-video_track_timescale", "90000",
+        "-bsf:v", "setts=time_base=1/90000:pts=N*3750-750*mod(N\\,2):dts=N*3750-750*mod(N\\,2)"] },
     // Says 60, and runs at 61.5.
     "hair.mkv": { rate: "60", fps: 60, tickRate: 60, codec: [...X264, "-bf", "0", "-bsf:v", "setts=time_base=1/90000:pts=N*60000/41:dts=N*60000/41:duration=1463"] },
     // Two a second, and its clock ticks no faster.
@@ -204,7 +208,7 @@ const TRIMS = [
 test.describe("frames", { concurrency: 4 }, () => {
 
 // Not the two whose pictures hold for most of each second: some of these trims would fall inside a hold.
-for (const name of Object.keys(CLIPS).filter(n => !["sparse.mp4", "rushed.mp4", "sixty.mp4", "slides.avi", "slow.mp4", "late.mp4", "clicks.mp4", "jitter.mkv", "slightly.mkv", "faster.mkv", "paused.mp4", "hair.mkv"].includes(n))) {
+for (const name of Object.keys(CLIPS).filter(n => !["sparse.mp4", "rushed.mp4", "sixty.mp4", "slides.avi", "slow.mp4", "late.mp4", "clicks.mp4", "jitter.mkv", "slightly.mkv", "faster.mkv", "paused.mp4", "hair.mkv", "pulldown.mp4"].includes(n))) {
     test(`${name}, the frames shown are the first and last in the file`, { skip }, async () => {
         const source = await clip(name);
         for (const [i, trim] of TRIMS.entries()) {
@@ -788,11 +792,11 @@ test("a trim of a file that runs faster than it states keeps every frame, to the
     }
     assert.deepEqual(wrong, []);
     // One that states its rate rightly is left at it, however its frames jitter.
-    for (const name of ["even.mp4", "ntsc.mp4", "sixty.mp4", "jitter.mkv"]) {
+    for (const name of ["even.mp4", "ntsc.mp4", "sixty.mp4", "jitter.mkv", "pulldown.mp4"]) {
         const right = await clip(name);
         for (const end of [1.1, 1.13, 1.17, 1.2, 1.24, right.duration - 0.02, right.duration - 0.05, right.duration - 0.09, null]) {
             const job = createJob({ inputPath: right.inputPath, targetExt: "mp4", trim: { start: 0.4, end } });
-            job.inputMeta = { duration: right.duration, video: { fps: right.fps, tickRate: right.fps } };
+            job.inputMeta = { duration: right.duration, video: { fps: right.fps, tickRate: right.tickRate ?? right.fps } };
             await readKeptEnds(ffmpeg, job);
             assert.equal(job.trim.kept.quick, undefined, `${name} to ${end}`);
         }
@@ -847,7 +851,7 @@ test("a whole file that runs faster than it states keeps every frame", { skip },
 test("a whole file that states its rate rightly is converted as it was", { skip }, async () => {
     // With the rate that ffprobe gives each.
     const RIGHT = { "even.mp4": 25, "ntsc.mp4": 29.97, "sixty.mp4": 60, "jitter.mkv": 30, "coarse.avi": 25, "slides.avi": 2, "slow.mp4": 1.5,
-        "held.mp4": 25, "reordered.mp4": 25, "late.mp4": 25, "tail.mp4": 25, "start.flv": 25, "start.avi": 25 };
+        "held.mp4": 25, "reordered.mp4": 25, "late.mp4": 25, "tail.mp4": 25, "start.flv": 25, "start.avi": 25, "pulldown.mp4": 60 };
     for (const [name, tickRate] of Object.entries(RIGHT)) {
         const source = await clip(name);
         for (const targetExt of ["mp4", "mkv", "webm", "avi", "gif"]) {
@@ -858,6 +862,14 @@ test("a whole file that states its rate rightly is converted as it was", { skip 
             assert.deepEqual(buildArgs(job, { outputPath: `a.${targetExt}` }), before, `${name} to ${targetExt}`);
         }
     }
+    // Five frames, the last of them 5 ms early.
+    const few = path.join(dir, "few.mkv");
+    await run(["-f", "lavfi", "-i", "testsrc2=s=64x64:r=30", "-frames:v", "5", ...X264, "-bf", "0",
+        "-bsf:v", "setts=time_base=1/90000:pts=N*3000-450*eq(N\\,4):dts=N*3000-450*eq(N\\,4)", few]);
+    const short = createJob({ inputPath: few, targetExt: "avi" });
+    short.inputMeta = { duration: await lengthOf(few), video: { fps: 30, tickRate: 30 } };
+    await readKeptEnds(ffmpeg, short);
+    assert.equal(short.inputMeta.video.quick, undefined, "five frames");
     // A VP8 with frames that are never shown, each with a time of its own.
     const file = path.join(dir, "hidden.webm");
     const vp8 = ["-f", "lavfi", "-i", "testsrc2=s=160x96:r=30", "-t", "6", "-c:v", "libvpx", "-b:v", "300k", "-auto-alt-ref", "1", "-lag-in-frames", "25", "-enc_time_base", "1/1000", "-passlogfile", `${file}-log`];
@@ -884,22 +896,33 @@ test("a long file is checked in several places, and one that can't be read is le
         return job.inputMeta.video.quick;
     };
     assert.equal(await quick(file, await lengthOf(file)), 50);
-    assert.equal(await quick((await clip("wrong.mkv")).inputPath, null), 30, "with no duration, its beginning is read");
+    // Times kept to the millisecond can round it up by one.
+    assert.ok([30, 31].includes(await quick((await clip("wrong.mkv")).inputPath, null)), "with no duration, its beginning is read");
     assert.equal(await quick(path.join(dir, "missing.mkv"), 9), undefined);
 });
 
-test("cancelling stops the check of a file's rate at once", { skip: process.platform === "win32" && "it needs a shell script" }, async () => {
-    const endless = path.join(dir, "endless");
-    fs.writeFileSync(endless, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
-    const job = createJob({ inputPath: "a.mkv", targetExt: "mp4" });
-    job.inputMeta = { duration: 65, video: { fps: 25, tickRate: 25 } };
-    let cancelled = false;
-    setTimeout(() => { cancelled = true; }, 200);
-    const began = Date.now();
-    await readKeptEnds(endless, job, () => cancelled);
-    assert.ok(Date.now() - began < 5000, "it waited for ffmpeg");
+test("cancelling stops the check of a file's rate at once", { skip }, async () => {
+    // A source that never answers.
+    const sockets = [];
+    const server = net.createServer(socket => sockets.push(socket.on("error", () => {})));
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+        // The second's average is far off what it states, which takes another read first.
+        for (const fps of [25, 10]) {
+            const job = createJob({ inputPath: `tcp://127.0.0.1:${server.address().port}/a.mkv`, targetExt: "mp4" });
+            job.inputMeta = { duration: 65, video: { fps, tickRate: 25 } };
+            let cancelled = false;
+            setTimeout(() => { cancelled = true; }, 300);
+            const began = Date.now();
+            await readKeptEnds(ffmpeg, job, () => cancelled, 15000);
+            const took = Date.now() - began;
+            assert.ok(took >= 250 && took < 5000, `${fps}: ${took} ms`);
+        }
+    } finally {
+        for (const socket of sockets) socket.destroy();
+        server.close();
+    }
 });
-
 test("clocked.mp4 keeps every frame in a join", { skip }, async () => {
     const part = { ...(await clip("clocked.mp4")), trim: { start: null, end: null }, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
     const outputPath = path.join(dir, `join-${exports_++}.mp4`);
