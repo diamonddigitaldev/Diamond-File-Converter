@@ -9,7 +9,7 @@ const { createJob, createJoinJob, validateJob, validateJoin, defaultModeFor, STA
 const { JobRunner, defaultConcurrency } = require("./core/runner");
 const { Batches } = require("./core/batches");
 const { buildArgs, readsFrames } = require("./core/ffmpeg-args");
-const { framesAt, readKeptEnds } = require("./core/frames");
+const { framesAt, readKeptEnds, TIMEOUT_MS } = require("./core/frames");
 const probe = require("./core/probe");
 const paths = require("./core/paths");
 const scan = require("./core/scan");
@@ -454,7 +454,7 @@ kit.ipc.handle(IPC.JOB_PREVIEW, async (_event, spec) => {
         const { outputPath } = paths.resolveOutputPath(job);
         // What's in the file changes what's run, trimmed or not.
         if (job.mode !== formats.MODE.ASSEMBLE) job.inputMeta = await probe.probe(job.inputPath);
-        if (readsFrames(job)) await readKeptEnds(getFfmpegPath(), job);
+        if (readsFrames(job)) await readKeptEnds(getFfmpegPath(), job, undefined, TIMEOUT_MS);
         return { ok: true, errors: [], args: buildArgs(job, { outputPath, progress: false }) };
     } catch (err) {
         return { ok: false, errors: [err.message], args: [] };

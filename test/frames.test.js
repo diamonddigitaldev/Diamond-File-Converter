@@ -517,7 +517,9 @@ test("a trim that starts while a picture is held keeps every frame after it, and
 
 test("an AVI of a few frames a second starts and ends on the frames shown", { skip }, async () => {
     const source = await clip("slides.avi");
-    for (const trim of [{ start: 1.3, end: 2.6 }, { start: 1.3, end: 2.9 }, { start: 2.2, end: 4.4 }, { start: 3.45, end: 6.2 }, { start: 1.1, end: 1.3 }]) {
+    for (const trim of [{ start: 1.3, end: 2.6 }, { start: 1.3, end: 2.9 }, { start: 2.2, end: 4.4 }, { start: 3.45, end: 6.2 }, { start: 1.1, end: 1.3 },
+        // Shorter than half a tick.
+        { start: 0.1, end: 0.2 }, { start: 1.05, end: 1.2 }]) {
         const wanted = [];
         for (const which of ["start", "end"]) {
             const { frames, index } = await shown(source, which, trim);

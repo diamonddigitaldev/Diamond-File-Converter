@@ -110,9 +110,10 @@ function decodeWindow(ffmpegPath, request, deadline) {
 }
 
 /** Which frames `start` and `end` keep, as a test on a frame's tick. Null means that end was never moved. */
-function keeper({ clock, startMicros }, start, end) {
+function keeper({ clock, startMicros }, start, end, held = false) {
     const origin = toTicks((start > 0 ? toMicros(start) : 0) + startMicros, clock);
-    const length = end == null ? Infinity : toTicks(toMicros(end - (start ?? 0)), clock);
+    // A held picture is kept however short the trim is beside the clock's ticks.
+    const length = end == null ? Infinity : Math.max(held ? 1 : 0, toTicks(toMicros(end - (start ?? 0)), clock));
     return {
         from: (tick) => !(start > 0) || tick >= origin,
         before: (tick) => tick - origin < length,
@@ -201,7 +202,7 @@ async function framesAt(ffmpegPath, request) {
         if (!read) return null;
 
         const { frames } = read;
-        const kept = frames.length > 0 ? keeper(read, start, end) : null;
+        const kept = frames.length > 0 ? keeper(read, start, end, held) : null;
         const index = which === "start"
             ? frames.findIndex(f => kept.from(f.tick) && kept.before(f.tick))
             : frames.findLastIndex(f => kept.from(f.tick) && kept.before(f.tick));
@@ -264,14 +265,14 @@ async function framesAt(ffmpegPath, request) {
  *      all, as it's after the last. Null when every trim has one, or that
  *      can't be told.
  */
-async function readKeptEnds(ffmpegPath, job, stopped = () => false) {
+async function readKeptEnds(ffmpegPath, job, stopped = () => false, timeout = CONVERT_TIMEOUT_MS) {
     if (job.join) {
         if (job.join.strategy !== "filter") return null;
         // One clip at a time, however many there are to join.
         for (const clip of job.join.clips) {
             if (stopped()) return null;
             if (clip.hasVideo === false) continue;
-            const { none, kept } = await keptEnds(ffmpegPath, clip);
+            const { none, kept } = await keptEnds(ffmpegPath, clip, stopped, timeout);
             if (none) return clip.inputPath;
             clip.trim = { ...clip.trim, kept };
         }
@@ -281,12 +282,12 @@ async function readKeptEnds(ffmpegPath, job, stopped = () => false) {
         const { inputPath, trim, inputMeta } = job;
         const start = frameTime(job);
         const { duration, video } = inputMeta;
-        const found = await framesAt(ffmpegPath, { inputPath, which: "start", start, end: null, duration, fps: video?.fps, width: 64, height: 64, timeout: CONVERT_TIMEOUT_MS });
-        if (found?.held) job.trim = { ...trim, kept: { lead: start - floorMs(found.frames[found.index].time) } };
+        const found = await framesAt(ffmpegPath, { inputPath, which: "start", start, end: null, duration, fps: video?.fps, width: 64, height: 64, timeout });
+        if (found?.held && found.index >= 0) job.trim = { ...trim, kept: { lead: start - floorMs(found.frames[found.index].time) } };
     } else if (trimsPicture(job)) {
         const { inputPath, trim, inputMeta } = job;
         const { none, kept } = await keptEnds(ffmpegPath,
-            { inputPath, trim, duration: inputMeta?.duration, fps: inputMeta?.video?.fps });
+            { inputPath, trim, duration: inputMeta?.duration, fps: inputMeta?.video?.fps }, stopped, timeout);
         if (none) return inputPath;
         job.trim = { ...trim, kept };
     }
@@ -300,28 +301,29 @@ async function readKeptEnds(ffmpegPath, job, stopped = () => false) {
  * last frame by. `kept.lead` is how long before the start the first one came up,
  * for one held over it. `none` is true when the trim is known to keep no frame.
  */
-async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps }) {
+async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps }, stopped, timeout) {
     const start = trim?.start > 0 ? trim.start : 0;
     if (!(duration > 0) || !(fps > 0) || (!start && trim?.end == null)) return { none: false, kept: null };
-    const request = { inputPath, start, end: trim.end, duration, fps, width: 64, height: 64, timeout: CONVERT_TIMEOUT_MS };
+    const request = { inputPath, start, end: trim.end, duration, fps, width: 64, height: 64, timeout };
     const first = await framesAt(ffmpegPath, { ...request, which: "start" });
-    if (!first) return { none: false, kept: null };
+    if (!first || stopped()) return { none: false, kept: null };
+    const held = first.held && first.index >= 0;
     // A neighbour of the last one, to tell a frame held to the cut from the source's end.
-    const last = await framesAt(ffmpegPath, { ...request, which: "end", around: 1, heldFrom: first.held ? floorMs(first.frames[first.index].time) : null });
-    if (!(first?.index >= 0) || !(last?.index >= 0)) return { none: Boolean(first?.none && last?.none), kept: null };
+    const last = await framesAt(ffmpegPath, { ...request, which: "end", around: 1, heldFrom: held ? floorMs(first.frames[first.index].time) : null });
+    if (!(first.index >= 0) || !(last?.index >= 0)) return { none: Boolean(first.none && last?.none), kept: null };
     // Frames before a start of 0:00 don't exist, so neither do negative times.
     const from = (reply) => Math.max(0, reply.frames[reply.index].time - start);
     const ending = last.frames[last.index];
     const cut = trim.end != null ? trim.end - start - from(last) : Infinity;
     const left = ending.length - Math.max(0, start - ending.time);
-    const held = last.closes && last.index === last.frames.length - 1 ? Math.min(cut, left) : cut;
+    const shown = last.closes && last.index === last.frames.length - 1 ? Math.min(cut, left) : cut;
     // A cut can fall right behind a frame, which still has its ordinary length.
     // The average rate alone can't say what that is: over a second, for a
     // recording that is mostly still.
     const before = last.frames[last.index - 1];
     const ordinary = Math.min(1 / fps, ending.length || Infinity, before ? ending.time - before.time : Infinity);
-    const lead = first.held ? Math.round((start - floorMs(first.frames[first.index].time)) * 1000) / 1000 : 0;
-    return { none: false, kept: { first: from(first), last: from(last), until: from(last) + Math.max(ordinary, held), ...(lead > 0 ? { lead } : {}) } };
+    const lead = held ? Math.round((start - floorMs(first.frames[first.index].time)) * 1000) / 1000 : 0;
+    return { none: false, kept: { first: from(first), last: from(last), until: from(last) + Math.max(ordinary, shown), ...(lead > 0 ? { lead } : {}) } };
 }
 
 /**
@@ -347,4 +349,4 @@ function endPoint(frames, i, read, start, closes) {
     return floorMs(at);
 }
 
-module.exports = { framesAt, readKeptEnds, buildWindowArgs, parseWindowLog, splitJpegs, toTicks, keeper };
+module.exports = { TIMEOUT_MS, framesAt, readKeptEnds, buildWindowArgs, parseWindowLog, splitJpegs, toTicks, keeper };

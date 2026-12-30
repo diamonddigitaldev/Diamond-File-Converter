@@ -126,7 +126,7 @@ function buildArgs(job, opts = {}) {
     // The exact end: every frame before it, and none from it on. core/frames.js
     // follows the same rule, so the last frame shown is the last one written.
     const hasPicture = target.kind !== formats.KIND.AUDIO && mode !== formats.MODE.EXTRACT;
-    if (span != null && !copying && hasPicture) videoFilters.unshift(trimFilter(span + lead));
+    if (span != null && !copying && hasPicture) videoFilters.unshift(trimFilter(span, lead));
 
     if (wantsPalette) {
         // A generated palette is the difference between a usable GIF and a
@@ -380,7 +380,7 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
         if (wantsVideo) {
             const steps = [];
             const { start, end, kept } = clip.trim ?? {};
-            if (end != null && end > (start ?? 0)) steps.push(trimFilter(end - (start ?? 0) + (kept?.lead ?? 0)));
+            if (end != null && end > (start ?? 0)) steps.push(trimFilter(end - (start ?? 0), kept?.lead ?? 0));
             if (width && height) {
                 // Fit inside the frame and pad, rather than stretching a clip
                 // that does not share the others' shape.
@@ -413,9 +413,12 @@ function largest(clips, pick) {
     return values.length > 0 ? Math.max(...values) : null;
 }
 
-/** Keep the frames before `span`, counted from the seek point. */
-function trimFilter(span) {
-    return `trim=end=${formatSeconds(span)}`;
+/**
+ * Keep the frames before `span`, counted from the start. One held over it is kept
+ * even if ffmpeg rounds the end down to it, on a clock of a few ticks a second.
+ */
+function trimFilter(span, lead = 0) {
+    return `trim=end=${formatSeconds(span + lead)}${lead > 0 ? ":end_frame=1" : ""}`;
 }
 
 /** Where a single frame is taken from: the time chosen, or the middle. */
