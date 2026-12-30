@@ -14,11 +14,14 @@ const { STREAM_MODE } = require("./job");
 
 // Codecs that take a constant-quality value via -crf. Everything else that
 // supports a quality knob uses -q:v, which runs on an inverted scale.
-const CRF_CODECS = new Set(["libx264", "libx265", "libsvtav1", "libvpx-vp9", "libvpx"]);
+const CRF_CODECS = new Set(["libx264", "libx265", "libaom-av1", "libvpx-vp9", "libvpx"]);
 // Codecs whose -preset flag ffmpeg understands.
-const PRESET_CODECS = new Set(["libx264", "libx265", "libsvtav1"]);
+const PRESET_CODECS = new Set(["libx264", "libx265"]);
+// At its own speed this encoder takes minutes over a second or two of video. 6 is
+// the fastest it goes, and five times as fast as 5 for a file about 7% bigger.
+const SPEED = { "libaom-av1": ["-cpu-used", "6", "-row-mt", "1"] };
 // Codecs that need an explicit 8-bit 4:2:0 pixel format for player compatibility.
-const NEEDS_YUV420P = new Set(["libx264", "libx265"]);
+const NEEDS_YUV420P = new Set(["libx264", "libx265", "libaom-av1"]);
 
 // Six digits, not four: ffmpeg widens the field rather than truncating, so
 // %04d runs frame_9999 straight into frame_10000 and the directory stops
@@ -33,7 +36,7 @@ const FINE_CLOCK = 60000;
 // many times the bitrate asked for. An AVI fills every tick with no frame in it,
 // and a WMV states the clock as its rate. Those, and joins, get a steady rate,
 // with this many places a second for unevenly timed frames to land in.
-const TIMED_CODECS = new Set(["libx264", "libx265", "libvpx", "libvpx-vp9", "libsvtav1", "prores_ks"]);
+const TIMED_CODECS = new Set(["libx264", "libx265", "libvpx", "libvpx-vp9", "libaom-av1", "prores_ks"]);
 const STEADY_CONTAINERS = new Set(["avi", "wmv"]);
 const STEADY_FPS = 60;
 // Anything that shows a GIF or an animated WebP holds a very short frame for a
@@ -159,6 +162,7 @@ function buildArgs(job, opts = {}) {
         if (codec && PRESET_CODECS.has(codec) && job.video?.preset) {
             args.push("-preset", job.video.preset);
         }
+        args.push(...(SPEED[codec] ?? []));
         if (codec && NEEDS_YUV420P.has(codec)) {
             args.push("-pix_fmt", "yuv420p");
         }
@@ -332,6 +336,7 @@ function buildJoinArgs(spec, opts = {}) {
             if (codec && PRESET_CODECS.has(codec) && spec.output?.video?.preset) {
                 args.push("-preset", spec.output.video.preset);
             }
+            args.push(...(SPEED[codec] ?? []));
             if (codec && NEEDS_YUV420P.has(codec)) args.push("-pix_fmt", "yuv420p");
             if (target.ext === "flv") args.push("-bsf:v", `setts=pts=PTS:dts=${FLV_DTS}`);
         }

@@ -58,6 +58,7 @@ function numbered() {
 }
 
 const X264 = ["-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-crf", "8", "-pix_fmt", "yuv420p"];
+const AV1 = { codec: "libaom-av1" };
 const CLIPS = {
     "even.mp4":   { rate: "25", fps: 25, codec: [...X264, "-bf", "2"] },
     "ntsc.mp4":   { rate: "30000/1001", fps: 29.97, codec: X264 },
@@ -377,7 +378,7 @@ async function timesOf({ inputPath }) {
     return [...stderr.matchAll(/pts_time:\s*([\d.]+)/g)].map(([, at]) => Number(at));
 }
 
-// One test each, so that they run beside each other: every one writes 15 files.
+// One test each, so that they run beside each other: every one writes 18 files.
 for (const [name, trim] of [
     ["held.mp4", { start: 1.5, end: 4.6 }], ["held.mp4", { start: 3.9, end: null }], ["held.mp4", { start: 1.5, end: 3.5 }],
     ["reordered.mp4", { start: 2.2, end: 5 }],
@@ -394,7 +395,7 @@ for (const [name, trim] of [
         const wanted = (trim.end ?? source.duration) - trim.start;
         const { frames, index, held } = await shown(source, "start", trim);
         assert.deepEqual([held, await numberOf(frames[index])], [true, up], `${name} ${trim.start}, shown`);
-        for (const [targetExt, video] of [["mp4"], ["mov"], ["mkv"], ["webm"], ["flv"], ["avi"], ["wmv"], ["gif"], ["mkv", { codec: "mpeg4" }], ["mp4", { fps: 30 }], ["gif", { fps: 10 }]]) {
+        for (const [targetExt, video] of [["mp4"], ["mov"], ["mkv"], ["webm"], ["flv"], ["avi"], ["wmv"], ["gif"], ["mkv", { codec: "mpeg4" }], ["mp4", { fps: 30 }], ["gif", { fps: 10 }], ...["mp4", "mkv", "webm"].map(ext => [ext, AV1])]) {
             const out = path.join(dir, `up-${exports_++}`), file = `${out}.${targetExt}`;
             const numbers = await exported(source, trim, { targetExt, video, out });
             const changes = numbers.findIndex(n => n !== up);
@@ -606,12 +607,13 @@ for (const name of ["clocked.mp4", "rushed.mp4"]) {
         // These two are written at a steady 60, which repeats frames, and can't hold any that come faster.
         const steady = ["wmv", "avi"];
         const once = (numbers, targetExt) => steady.includes(targetExt) ? numbers.filter((n, i) => n !== numbers[i - 1]) : numbers;
-        for (const targetExt of ["mkv", "webm", "mp4", "mov", "flv", ...(name === "clocked.mp4" ? steady : [])]) {
-            assert.deepEqual(once(await exported(source, { start: null, end: null }, { targetExt }), targetExt), all, `${targetExt}, whole`);
+        for (const [targetExt, video] of [["mkv"], ["webm"], ["mp4"], ["mov"], ["flv"], ["mkv", AV1], ["webm", AV1], ["mp4", AV1], ...(name === "clocked.mp4" ? steady.map(ext => [ext]) : [])]) {
+            const label = `${targetExt} ${video?.codec ?? ""}`;
+            assert.deepEqual(once(await exported(source, { start: null, end: null }, { targetExt, video }), targetExt), all, `${label}, whole`);
             const trim = { start: 0.4, end: 1.9 };
             const first = await shown(source, "start", trim), last = await shown(source, "end", trim);
             const from = await numberOf(first.frames[first.index]), to = await numberOf(last.frames[last.index]);
-            assert.deepEqual(once(await exported(source, trim, { targetExt }), targetExt), all.slice(from, to + 1), `${targetExt}, trimmed`);
+            assert.deepEqual(once(await exported(source, trim, { targetExt, video }), targetExt), all.slice(from, to + 1), `${label}, trimmed`);
         }
     });
 }

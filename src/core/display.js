@@ -442,7 +442,7 @@
     }
 
     const CODEC_LABELS = {
-        libx264: "H.264", libx265: "H.265 / HEVC", libsvtav1: "AV1",
+        libx264: "H.264", libx265: "H.265 / HEVC", "libaom-av1": "AV1",
         "libvpx-vp9": "VP9", libvpx: "VP8", mpeg4: "MPEG-4", mjpeg: "MJPEG",
         prores_ks: "ProRes", wmv2: "WMV", msmpeg4v3: "MS MPEG-4", flv: "Sorenson",
         gif: "GIF", png: "PNG", bmp: "BMP", tiff: "TIFF", libwebp: "WebP",

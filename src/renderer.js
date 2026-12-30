@@ -1418,13 +1418,13 @@ function syncModalControls() {
     // not "no codec" — resolve it, or CRF gets disabled and silently dropped
     // for every job left on the default.
     const codec = effectiveVideoCodec();
-    const supportsPreset = ["libx264", "libx265", "libsvtav1"].includes(codec);
+    const supportsPreset = ["libx264", "libx265"].includes(codec);
     fillSelect($("jm-encpreset"), ENCODER_PRESETS.map(x => ({ value: x, label: x })),
         $("jm-encpreset").dataset.wanted || undefined, "Encoder default");
     $("jm-encpreset").disabled = !supportsPreset;
     $("jm-encpreset").parentElement.classList.toggle("d-none", !supportsPreset);
 
-    const usesCrf = ["libx264", "libx265", "libsvtav1", "libvpx-vp9", "libvpx"].includes(codec);
+    const usesCrf = ["libx264", "libx265", "libaom-av1", "libvpx-vp9", "libvpx"].includes(codec);
     $("jm-crf-note").textContent = usesCrf
         ? "Lower is better quality and a bigger file. 18–28 is the usual range."
         : (codec ? "This codec uses a target bitrate rather than constant quality." : "");
@@ -1519,7 +1519,7 @@ function readSettingsFromForm() {
     const num = (id) => { const v = $(id).value; return v === "" ? null : Number(v); };
     // Match syncModalControls: quality mode is only meaningful once the
     // effective codec is known.
-    const usesCrf = ["libx264", "libx265", "libsvtav1", "libvpx-vp9", "libvpx"]
+    const usesCrf = ["libx264", "libx265", "libaom-av1", "libvpx-vp9", "libvpx"]
         .includes(effectiveVideoCodec());
     const byBitrate = !usesCrf || $("jm-quality-mode").value === "bitrate";
 
