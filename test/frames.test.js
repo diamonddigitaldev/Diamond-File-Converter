@@ -923,6 +923,63 @@ test("cancelling stops the check of a file's rate at once", { skip }, async () =
         server.close();
     }
 });
+/** Join clips, each { name, trim }, as the app does: the job, its command and the new file's frames. */
+async function joinedUp(parts, { targetExt = "mp4", video = {} } = {}) {
+    const clips = await Promise.all(parts.map(async ({ name, trim = { start: null, end: null } }) =>
+        ({ ...(await clip(name)), trim, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT })));
+    const job = { join: { strategy: "filter", clips, output: { ext: targetExt, video } } };
+    const outputPath = path.join(dir, `join-${exports_++}.${targetExt}`);
+    assert.equal(await readKeptEnds(ffmpeg, job), null);
+    const args = buildJoinArgs(job.join, { outputPath, progress: false });
+    const { status, stderr } = await runToEnd(args);
+    assert.equal(status, 0, stderr.slice(-400));
+    return { job, args, numbers: (await numbersIn(outputPath)).filter((n, i, file) => n !== file[i - 1]) };
+}
+const rateOf = (args) => Number(/fps=(?:fps=)?([\d.]+)/.exec(args[args.indexOf("-filter_complex") + 1])[1]);
+
+test("a join keeps every frame of a clip that runs faster than it states, whole or trimmed", { skip }, async () => {
+    const some = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+    const all = some(0, COUNT - 1);
+    const wrong = [];
+    for (const [label, parts, wanted, options] of [
+        ["two whole", [{ name: "wrong.mkv" }, { name: "wrong.mkv" }], [...all, ...all]],
+        ["two whole, WebM", [{ name: "wrong.mkv" }, { name: "wrong.mkv" }], [...all, ...all], { targetExt: "webm" }],
+        ["two whole, AVI", [{ name: "wrong.mkv" }, { name: "wrong.mkv" }], [...all, ...all], { targetExt: "avi" }],
+        ["different rates", [{ name: "slightly.mkv" }, { name: "even.mp4" }, { name: "wrong.mkv" }, { name: "ntsc.mp4" }], [...all, ...all, ...all, ...all]],
+        ["the header states half", [{ name: "even.mp4" }, { name: "paused.mp4" }], [...all, ...all]],
+        // Frames come every thirtieth: 12 is at 0.4 and 48 at 1.6.
+        ["trimmed", [{ name: "wrong.mkv", trim: { start: 0.4, end: 1.61 } }, { name: "wrong.mkv", trim: { start: null, end: 1.61 } }], [...some(12, 48), ...some(0, 48)]],
+        ["trimmed and whole", [{ name: "wrong.mkv", trim: { start: 0.4, end: 1.61 } }, { name: "even.mp4" }], [...some(12, 48), ...all]],
+        ["whole and trimmed", [{ name: "wrong.mkv" }, { name: "even.mp4", trim: { start: 0.4, end: 1.2 } }], [...all, ...some(10, 29)]],
+    ]) {
+        const { args, numbers } = await joinedUp(parts, options);
+        if (rateOf(args) !== 60 || numbers.join() !== wanted.join()) wrong.push(`${label}: ${numbers.length} of ${wanted.length} frames, at ${rateOf(args)}`);
+    }
+    assert.deepEqual(wrong, []);
+    // Says 100, and runs at 120: over 60, a join goes as fast as its clips.
+    // Times kept to the millisecond can round it up a little, and put two frames in one place.
+    const { args, numbers } = await joinedUp([{ name: "faster.mkv" }, { name: "even.mp4" }]);
+    assert.ok(rateOf(args) >= 120 && rateOf(args) <= 125, `at ${rateOf(args)}`);
+    assert.ok(numbers.length >= 176, `${numbers.length} of 180 frames`);
+    // A rate chosen for the join is kept to.
+    assert.equal(rateOf((await joinedUp([{ name: "wrong.mkv" }, { name: "even.mp4" }], { video: { fps: 24 } })).args), 24);
+});
+
+test("a join of clips that state their rate rightly is written as it was", { skip }, async () => {
+    const RIGHT = { "even.mp4": 25, "ntsc.mp4": 29.97, "sixty.mp4": 60, "jitter.mkv": 30, "coarse.avi": 25, "slow.mp4": 1.5, "held.mp4": 25, "reordered.mp4": 25,
+        "quick.mp4": 60, "clocked.mp4": 90000, "rushed.mp4": 240, "pulldown.mp4": 60 };
+    for (const [name, tickRate] of Object.entries(RIGHT)) {
+        const source = await clip(name);
+        for (const trim of [{ start: null, end: null }, { start: 0.4, end: 1.2 }]) {
+            const part = { ...source, tickRate, trim, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
+            const job = { join: { strategy: "filter", clips: [part, { ...part }], output: { ext: "mp4", video: {} } } };
+            await readKeptEnds(ffmpeg, job);
+            const rate = rateOf(buildJoinArgs(job.join, { outputPath: "a.mp4" }));
+            assert.equal(rate, tickRate > 210 ? 60 : source.fps, `${name} ${JSON.stringify(trim)}`);
+        }
+    }
+});
+
 test("clocked.mp4 keeps every frame in a join", { skip }, async () => {
     const part = { ...(await clip("clocked.mp4")), trim: { start: null, end: null }, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
     const outputPath = path.join(dir, `join-${exports_++}.mp4`);

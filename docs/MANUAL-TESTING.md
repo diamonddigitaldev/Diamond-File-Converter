@@ -3365,3 +3365,17 @@ You need a phone video and a screen recording.
 - [ ] Do the same with the screen recording.
 - [ ] Open **Advanced Options** for a long video. The command appears as quickly as
       before.
+
+## Joining files that state the wrong frame rate (2026-12-30)
+
+- **A join keeps every frame of a clip that runs faster than it states,** whole or
+  trimmed. It's written at 60 frames a second, or more where such a clip states over 60.
+- **Other joins are written as they were.**
+
+> **Status: not yet run by hand.** Frame counts are checked by the test suite.
+
+You need two phone videos of different sizes.
+
+- [ ] Join them into an MP4. It plays smoothly, with the sound in step in both parts.
+- [ ] Trim both and join them again. Each part starts and ends on the frames shown.
+- [ ] Join several long videos, and press **Cancel** straight away. It stops at once.

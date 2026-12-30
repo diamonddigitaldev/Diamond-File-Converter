@@ -15,7 +15,7 @@
 
 const { spawn } = require("child_process");
 
-const { trimsPicture, picksFrame, checksRate, frameTime, readInput, readsFromZero, FROM_ZERO } = require("./ffmpeg-args");
+const { trimsPicture, picksFrame, checksRate, checksClipRate, frameTime, readInput, readsFromZero, FROM_ZERO } = require("./ffmpeg-args");
 
 // How far to look for frames when none are where the frame rate says, each a
 // multiple of the last: a screen recording can hold one frame for a minute.
@@ -354,7 +354,7 @@ async function framesAt(ffmpegPath, request) {
  * Give a job the times of the frames its trims keep, which ffmpeg-args.js needs
  * to end the picture on the last one and hold it for as long as the source did:
  * a join's trimmed clips, or a conversion that trims a picture or takes a
- * single one. One of a whole file is given its real rate, where it states less.
+ * single one. A whole file or clip is given its real rate, where it states less.
  * `stopped` is asked between clips whether to carry on.
  *
  * @returns {Promise<string|null>} The first file whose trim keeps no frame at
@@ -371,6 +371,7 @@ async function readKeptEnds(ffmpegPath, job, stopped = () => false, timeout = CO
             const { none, kept } = await keptEnds(ffmpegPath, clip, stopped, timeout);
             if (none) return clip.inputPath;
             clip.trim = { ...clip.trim, kept };
+            if (checksClipRate(clip, job.join.output)) clip.quick = await quickerThanStated(ffmpegPath, clip, stopped, timeout);
         }
     } else if (picksFrame(job)) {
         // Where ffmpeg-args.js takes a single frame from. Nothing is refused:
