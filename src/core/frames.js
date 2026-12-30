@@ -231,7 +231,8 @@ function joinRate(clips, read) {
         rates.push(tickRate);
         for (const n of [4, 24]) {
             const spans = times.slice(n).map((time, i) => time - times[i]).sort((a, b) => a - b);
-            const usual = Math.ceil((n / spans[Math.floor((spans.length - 1) / 2)]) * 100 - 1e-6) / 100;
+            // To the millionth: at 23.98, film at 23.976 is out by a frame within minutes.
+            const usual = Math.round((n / spans[Math.floor((spans.length - 1) / 2)]) * 1e6) / 1e6;
             // Twice the usual leaves room for frames that come early, where that's still well under 60.
             rates.push(usual, usual * 2 <= STEADY_FPS / 2 ? usual * 2 : usual);
         }
@@ -239,9 +240,17 @@ function joinRate(clips, read) {
     // A short file's average can come out a little high.
     const least = Math.max(others, ...averages.map(fps => fps * 0.98));
     // Two frames ffmpeg rounds to one place leave one. One in a thousand may go,
-    // as a stray early frame isn't worth a faster join.
-    const keeps = (times, rate) => times.length - new Set(times.map(time => Math.round(time * rate))).size <= times.length / 1000;
-    return rates.filter(rate => rate >= least && rate < STEADY_FPS).sort((a, b) => a - b).find(rate => [...read.values()].every(times => keeps(times, rate)))
+    // as a stray early frame isn't worth a faster join. The millionth is for half a
+    // place, which a decimal can put just under.
+    const keeps = (times, rate) => times.length - new Set(times.map(time => Math.round(time * rate + 1e-6))).size <= times.length / 1000;
+    const all = [...read.values()];
+    const suits = (rate) => {
+        const failed = all.findIndex(times => !keeps(times, rate));
+        // It's likely to fail the next rate too, so it goes first.
+        if (failed > 0) all.unshift(...all.splice(failed, 1));
+        return failed < 0;
+    };
+    return [...new Set(rates)].filter(rate => rate >= least && rate < STEADY_FPS).sort((a, b) => a - b).find(suits)
         ?? Math.max(STEADY_FPS, others, ...[...read.keys()].map(clipRate));
 }
 

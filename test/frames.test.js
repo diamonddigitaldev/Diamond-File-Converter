@@ -1021,6 +1021,26 @@ test("a join keeps every frame of a recording with pauses, at no more than it ne
     }
 });
 
+test("a join of long film with pulldown, or of pictures that open half a frame late, isn't sped up", { skip }, async () => {
+    // Film at 23.976, held for two and three fields at 59.94, for over three minutes.
+    const film = path.join(dir, "film.mp4");
+    const held = "1001*(2*N+floor(N/2))";
+    await run(["-f", "lavfi", "-i", "color=s=64x64:r=24", "-frames:v", "5200", ...X264, "-preset", "ultrafast", "-bf", "0", "-video_track_timescale", "60000",
+        "-bsf:v", `setts=time_base=1/60000:pts=${held}:dts=${held}`, film]);
+    // 25 a second, with a pause every 30, opening 20 ms after the sound.
+    const late = path.join(dir, "late.mp4");
+    const times = "N*3600+45000*floor(N/30)+1800";
+    await run(["-f", "lavfi", "-i", "color=s=64x64:r=25", "-f", "lavfi", "-i", "sine=440:d=5", "-map", "0:v", "-map", "1:a", "-frames:v", "90", ...X264, "-bf", "0", "-c:a", "aac",
+        "-video_track_timescale", "90000", "-bsf:v", `setts=time_base=1/90000:pts=${times}:dts=${times}`, late]);
+    for (const [inputPath, duration, fps, tickRate, right] of [[film, 217, 23.98, 59.94, 24000 / 1001], [late, 5, 19.5, 25, 25]]) {
+        const part = { inputPath, duration, fps, tickRate, trim: { start: null, end: null }, hasVideo: true, hasAudio: false, width: 64, height: 64 };
+        const job = { join: { strategy: "filter", clips: [part, { ...part }], output: { ext: "mp4", video: {} } } };
+        await readKeptEnds(ffmpeg, job);
+        const rate = rateOf(buildJoinArgs(job.join, { outputPath: "a.mp4" }));
+        assert.ok(Math.abs(rate - right) < 1e-5, `${path.basename(inputPath)} at ${rate}`);
+    }
+});
+
 test("a join's rate suits all its clips at once, and pictures that open between two of its frames", { skip }, async () => {
     // Up to 11 ms out, with a pause every 30. The sound opens the file, and the picture 20 ms later.
     const offset = path.join(dir, "offset.mp4");
