@@ -24,9 +24,9 @@ const TARGETS = Object.fromEntries(
 test("display: a timecode keeps the fraction a duration rounds away", () => {
     assert.equal(d.formatTimecode(65), "1:05");
     assert.equal(d.formatTimecode(65.04), "1:05.04");
-    assert.equal(d.formatTimecode(3723.5), "1:02:03.5");
+    assert.equal(d.formatTimecode(3723.5), "1:02:03.50", "two places at least, so times line up");
     assert.equal(d.formatTimecode(1.0344), "0:01.034", "to the millisecond, no further");
-    assert.equal(d.formatTimecode(0.7000000000000001), "0:00.7", "float noise is not a fraction");
+    assert.equal(d.formatTimecode(0.7000000000000001), "0:00.70", "float noise is not a fraction");
     assert.equal(d.formatTimecode(null), null);
     assert.equal(d.formatTimecode(-1), null);
 });
@@ -85,6 +85,10 @@ test("trim: a step is a second, or with Shift a frame of video and a tenth of an
     assert.equal(d.trimStep({ ok: true, hasVideo: false, video: null }, true), 0.1);
     assert.equal(d.trimStep(SONG_WITH_ART, true), 0.1, "cover art has no frames to step through");
     assert.equal(d.trimStep(null, true), 0.1);
+    // 29.97 is a rounding of 30000/1001, and an hour in, the two are 3.6ms apart:
+    // enough to put the start just past the frame it was meant for.
+    const ntsc = { ok: true, hasVideo: true, video: { fps: 29.97, fpsExact: { num: 30000, den: 1001 } } };
+    assert.equal(d.trimStep(ntsc, true), 1001 / 30000);
 });
 
 test("trim: an ordinary drag lands on whole seconds, never a fraction", () => {
@@ -361,6 +365,8 @@ test("the renderer only reaches display through the global it exports", () => {
     const srcs = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map(m => m[1]);
 
     const displayAt = srcs.findIndex(s => s.endsWith("core/display.js"));
+    assert.ok(srcs.indexOf("frame-view.js") > displayAt && srcs.indexOf("frame-view.js") < srcs.indexOf("renderer.js"),
+        "renderer.js uses frame-view.js as it loads");
     const rendererAt = srcs.findIndex(s => s.endsWith("renderer.js"));
 
     assert.ok(displayAt !== -1, "index.html must load core/display.js");
@@ -404,7 +410,7 @@ function stripSource(code) {
 test("no inline pluralisation ternaries remain in the UI code", () => {
     // Catches the `n === 1 ? "file" : "files"` shape that caused the bugs.
     const pattern = /\?\s*["'](\w+)["']\s*:\s*["']\1s["']/;
-    for (const rel of ["src/renderer.js", "src/core/display.js"]) {
+    for (const rel of ["src/renderer.js", "src/frame-view.js", "src/core/display.js"]) {
         const code = stripSource(fs.readFileSync(path.join(__dirname, "..", rel), "utf8"));
         const hit = code.match(pattern);
         assert.equal(hit, null,
@@ -553,9 +559,9 @@ test("dialog: extracting audio only copies when the stream already fits", () => 
 
 test("display: a frame count says roughly what you are about to get", () => {
     const meta = { ok: true, duration: 600, video: { fps: 30 } };
-    assert.equal(d.describeOutput("frames", null, meta), "about 18,000 images");
-    assert.equal(d.describeOutput("frames", { start: 10, end: 15 }, meta), "about 150 images");
-    assert.equal(d.describeOutput("thumbnail", null, meta), "1 image");
+    assert.equal(d.describeOutput("frames", null, meta), "About 18,000 Images");
+    assert.equal(d.describeOutput("frames", { start: 10, end: 15 }, meta), "About 150 Images");
+    assert.equal(d.describeOutput("thumbnail", null, meta), "1 Image");
 
     // Nothing to say about conversions that do not make images.
     assert.equal(d.describeOutput("transcode", null, meta), null);
@@ -591,13 +597,19 @@ test("dialog: settings summary describes only what was changed", () => {
         d.summariseSettings({ video: { codec: "libx264", crf: 20, width: 1280, height: 720 } }),
         "H.264 · CRF 20 · 1280×720"
     );
-    assert.equal(d.summariseSettings({ video: { mode: "copy" } }), "copy video");
-    assert.equal(d.summariseSettings({ audio: { mode: "drop" } }), "no audio");
-    assert.equal(d.summariseSettings({ audio: { codec: "aac", bitrate: 192, channels: 1 } }), "AAC · 192k · mono");
-    assert.equal(d.summariseSettings({ image: { quality: 3 } }), "q3");
-    assert.equal(d.summariseSettings({ trim: { start: 5, end: 65 } }), "trim 0:05–1:05");
-    assert.equal(d.summariseSettings({ trim: { start: 5 } }), "trim 0:05–end");
-    assert.equal(d.summariseSettings({ output: { nameTemplate: "{name}-web" } }), "renamed");
+    assert.equal(d.summariseSettings({ video: { mode: "copy" } }), "Copy Video");
+    assert.equal(d.summariseSettings({ audio: { mode: "drop" } }), "No Audio");
+    assert.equal(d.summariseSettings({ video: { mode: "drop" }, audio: { mode: "copy" } }), "No Video · Copy Audio");
+    // Units and names keep their own spelling.
+    assert.equal(d.summariseSettings({ video: { preset: "medium", height: 720, fps: 30 } }), "Medium · auto×720 · 30 fps");
+    assert.equal(d.summariseSettings({ output: { routing: "mirror" } }), "Mirrored");
+    assert.equal(d.summariseSettings({ output: { routing: "custom" } }), "Custom Folder");
+    assert.equal(d.summariseSettings({ audio: { codec: "aac", bitrate: 192, channels: 1 } }), "AAC · 192k · Mono");
+    assert.equal(d.summariseSettings({ image: { quality: 3 } }), "Q3");
+    assert.equal(d.summariseSettings({ trim: { start: 5, end: 65 } }), "Trim 0:05–1:05");
+    assert.equal(d.summariseSettings({ trim: { start: 5 } }), "Trim 0:05–End");
+    assert.equal(d.summariseSettings({ trim: { start: 4, end: 8.4 } }), "Trim 0:04–0:08.40", "exactly, not to the second");
+    assert.equal(d.summariseSettings({ output: { nameTemplate: "{name}-web" } }), "Renamed");
     assert.equal(d.summariseSettings({ output: { nameTemplate: "{name}" } }), null, "the default is not a change");
 });
 
@@ -606,9 +618,9 @@ test("dialog: settings summary describes only what was changed", () => {
 // line — so a setting that had genuinely stuck looked like it had not, which
 // is the same complaint the Apply-order bug produced for a different reason.
 test("dialog: the summary describes a conflict policy, which is a change like any other", () => {
-    assert.equal(d.summariseSettings({ output: { onConflict: "skip" } }), "skip existing");
-    assert.equal(d.summariseSettings({ output: { onConflict: "overwrite" } }), "overwrite");
-    assert.equal(d.summariseSettings({ output: { onConflict: "unique" } }), "save as new");
+    assert.equal(d.summariseSettings({ output: { onConflict: "skip" } }), "Skip Existing");
+    assert.equal(d.summariseSettings({ output: { onConflict: "overwrite" } }), "Overwrite");
+    assert.equal(d.summariseSettings({ output: { onConflict: "unique" } }), "Save as New");
 
     assert.equal(d.summariseSettings({ output: { onConflict: "ask" } }), null,
         "ask is the default and must stay silent, like alongside and {name}");
@@ -616,7 +628,7 @@ test("dialog: the summary describes a conflict policy, which is a change like an
     // It joins the rest rather than replacing it.
     assert.equal(
         d.summariseSettings({ video: { mode: "copy" }, output: { onConflict: "skip" } }),
-        "copy video · skip existing"
+        "Copy Video · Skip Existing"
     );
 });
 
@@ -1147,6 +1159,11 @@ test("join: identical clips are joined without re-encoding", () => {
     assert.equal(result.compatible, true);
     assert.deepEqual(result.differences, []);
     assert.equal(d.describeJoinPlan(result).strategy, "demuxer");
+
+    // Trimmed, they can't be: a copy would not cut on the frame chosen.
+    const trimmed = d.describeJoinPlan(result, { trimmed: true });
+    assert.equal(trimmed.strategy, "filter");
+    assert.doesNotMatch(trimmed.headline, /These match/);
 });
 
 test("join: an .mp4 and a .mov are the same container as far as ffmpeg cares", () => {

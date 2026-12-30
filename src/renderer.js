@@ -219,7 +219,7 @@ function reportIngest({ added, skipped, duplicates, truncated, found }) {
     if (added > 0) clauses.push(`Added ${kit.format.countOf(added, "file")}`);
     if (skipped.length > 0) clauses.push(`skipped ${skipped.length}`);
     if (duplicates > 0) clauses.push(`${duplicates} already in the list`);
-    if (truncated) clauses.push(`stopped at ${kit.format.countOf(found, "file")} — the folder is very large`);
+    if (truncated) clauses.push(`stopped at ${kit.format.countOf(found, "file")} because the folder is very large`);
 
     if (clauses.length === 0) return;
 
@@ -320,7 +320,7 @@ const findJob = (id) => jobs.find(j => j.id === id) ?? lastRun.find(j => j.id ==
 // Enough images that writing them without asking would be a nasty surprise.
 const FRAME_CONFIRM_THRESHOLD = 1000;
 
-/** "about 18,000 images", for a card whose conversion writes a pile of them. */
+/** "About 18,000 Images", for a card whose conversion writes a pile of them. */
 function describeJobOutput(job) {
     if (!job.targetExt) return null;
     const mode = display.effectiveMode(job, TARGETS, DESCRIPTORS);
@@ -815,7 +815,9 @@ const ENCODER_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast",
 // while dragging and on the arrow keys alike — so a command only ever carries a
 // fraction when someone deliberately asked for one.
 
-const trimState = { duration: 0, start: 0, end: 0, pendingEnd: null, available: false };
+// `placed` is whether the start was put where it is, and `middle` whether it is
+// a single frame's own default: the middle, until it's moved.
+const trimState = { duration: 0, start: 0, end: 0, pendingEnd: null, available: false, placed: false, middle: false };
 
 // What is wrong with each typed box, if anything. Held apart from trimState:
 // a bad entry is never applied, so the slider keeps describing the last good
@@ -823,59 +825,6 @@ const trimState = { duration: 0, start: 0, end: 0, pendingEnd: null, available: 
 const trimEntryErrors = { start: null, end: null };
 
 const TRIM_FINE_PX = 4;       // pixels of Shift-drag per fine step
-
-const FRAME_PREVIEW_DEBOUNCE = 220;   // ms after the slider settles
-
-/**
- * Where to actually decode a preview from. Seeking to exactly the duration
- * lands past the last frame and decodes nothing, which is precisely where the
- * end handle sits until someone drags it.
- */
-function previewAt(seconds, duration = trimState.duration) {
-    const limit = Math.max(0, duration - 0.05);
-    return Math.max(0, Math.min(seconds, limit));
-}
-
-/**
- * The frame at the last point kept, rather than at the end itself. The end of
- * a span is where it stops, so the frame sitting exactly there is the first
- * one left out; the last one kept is a frame earlier, and that is the one
- * worth seeing when deciding where a clip ends.
- */
-function lastKeptAt(start, end, meta) {
-    const fps = meta?.video?.fps;
-    return Math.max(start, end - (fps > 0 ? 1 / fps : 0.04));
-}
-
-/**
- * A painter for one set of frame previews: Advanced Options has one, and so
- * does each clip opened for trimming in Join.
- *
- * Debounced and token-guarded: dragging a handle asks for a great many frames
- * in quick succession, and a slow decode that lands after the user has moved on
- * must not paint a frame they are no longer looking at.
- */
-function framePreviewer() {
-    let timer = null;
-    let token = 0;
-    return (filePath, duration, wanted) => {
-        clearTimeout(timer);
-        timer = setTimeout(async () => {
-            const mine = ++token;
-            for (const [img, seconds] of wanted) {
-                let data = null;
-                try {
-                    data = await api.previewFrame({ inputPath: filePath, timestamp: previewAt(seconds, duration) });
-                } catch (_) {
-                    // A source that will not decode simply shows no preview.
-                }
-                if (mine !== token) return;
-                if (data) img.src = data;
-                else img.removeAttribute("src");
-            }
-        }, FRAME_PREVIEW_DEBOUNCE);
-    };
-}
 
 const paintModalFrames = framePreviewer();
 
@@ -893,6 +842,7 @@ function wireTrimHandles(slider, thumbs, { span, step, move }) {
             const at = span();
             if (!at) return;
             e.preventDefault();
+            thumb.focus({ focusVisible: false });
             thumb.setPointerCapture(e.pointerId);
             // Tracked unsnapped and moved by each pointer event's own
             // distance, not the distance from where the drag began. Shift can
@@ -939,25 +889,91 @@ function wireTrimHandles(slider, thumbs, { span, step, move }) {
 }
 
 /**
+ * The file the trim shows: the longest in the dialog, which is the one the
+ * slider runs the length of. A shorter one's frames would stop part-way.
+ */
+function trimSample() {
+    const scoped = jobs.filter(j => modalScope.includes(j.id));
+    return scoped.find(j => j.meta?.ok && j.meta.duration === trimState.duration) ?? modalSample();
+}
+
+/**
  * Does the span being chosen have pictures to show? Audio has none, and nor
  * does a song whose only "video" is its cover art.
  */
 function trimHasPictures() {
-    const meta = modalSample()?.meta;
+    const meta = trimSample()?.meta;
     return !!(meta && meta.ok && meta.hasVideo && !meta.isStill);
 }
 
+// Advanced Options' trim, as the pictures and the enlarged view use it (frame-view.js).
+const modalTrim = {
+    source: () => trimSample() ?? {},
+    single: () => isSingleFrame(),
+    span: () => (trimState.available ? trimState : null),
+    // An untouched single frame is each file's own middle one, which the
+    // conversion works out for itself; the picture has to be told.
+    spec: () => {
+        const { start, end } = readTrim() ?? { start: null, end: null };
+        return { start: trimState.middle ? trimState.start : start, end };
+    },
+    move: (end, seconds, fine) => moveTrimHandle(end, seconds, fine),
+    set: (end, seconds) => setTrimPoint(end, seconds),
+};
+
+let singleFrames = null;    // { filePath, start, reply }: the single frame and its neighbours
+
 /** Show the frames at either end of the span. */
 function requestFramePreviews() {
-    const sample = modalSample();
     const visible = !$("jm-frame-previews").classList.contains("d-none");
-    if (!visible || !sample || !trimState.available) return;
+    if (!visible || !trimSample() || !trimState.available) return;
 
-    const lastKept = lastKeptAt(trimState.start, trimState.end, sample.meta);
-    const wanted = isSingleFrame()
-        ? [[$("jm-frame-start"), trimState.start]]
-        : [[$("jm-frame-start"), trimState.start], [$("jm-frame-end"), lastKept]];
-    paintModalFrames(sample.filePath, trimState.duration, wanted);
+    if (!isSingleFrame()) {
+        paintModalFrames(modalTrim, [[$("jm-frame-start"), "start"], [$("jm-frame-end"), "end"]]);
+        return;
+    }
+    const { start } = trimState, { filePath } = trimSample();
+    paintModalFrames(modalTrim, [[$("jm-frame-start"), "start"]], {
+        around: 1,
+        onRead: (_end, reply) => {
+            singleFrames = { filePath, start, reply };
+            renderSingleSteps();
+            if (reply && reply.index === -1) settleOnLastPicture(start);
+        },
+    });
+}
+
+/**
+ * A single frame put after the last picture, where the sound runs on without
+ * one, would export nothing. It goes back to the last frame there is.
+ */
+async function settleOnLastPicture(start) {
+    const { filePath } = trimSample();
+    const reply = await readFrames(modalTrim, "end", { start: null, end: null });
+    const last = reply?.frames[reply.index];
+    if (!last || !isSingleFrame() || trimState.start !== start || trimSample()?.filePath !== filePath) return;
+    setTrimPoint("start", Math.floor(last.time * 1000 + 1e-3) / 1000);
+}
+
+/** The frames either side of the single one, where they've been read. */
+function singleNeighbour(by) {
+    return singleFrames?.start === trimState.start && singleFrames.filePath === trimSample()?.filePath
+        ? neighbourPoint(singleFrames.reply, modalTrim, "start", by) : undefined;
+}
+
+function stepSingleFrame(by) {
+    const to = singleNeighbour(by);
+    if (to === null) return;
+    if (to !== undefined) setTrimPoint("start", to);
+    else moveTrimHandle("start", trimState.start + by * currentTrimStep(true), true);
+}
+
+function renderSingleSteps() {
+    const [back, next] = document.querySelectorAll("#jm-trim-start-field .frame-step");
+    back.disabled = trimState.start <= 0 || singleNeighbour(-1) === null;
+    next.disabled = singleNeighbour(1) === null;
+    // A button that has just run out can't keep the keyboard.
+    if ([back, next].some(b => b.disabled && b === document.activeElement)) $("jm-trim-thumb-start").focus({ focusVisible: false });
 }
 
 /**
@@ -996,7 +1012,6 @@ function renderFramesChoice(sections) {
 
     $("jm-trim-title").textContent = on ? "Frames" : "Trim";
     $("jm-frames-choice").classList.toggle("d-none", !on);
-    $("jm-frames-estimate").classList.toggle("d-none", !on);
     // A trim of anything that moves gets the same two frames as a frame range:
     // where a clip starts and ends is far easier to judge by picture than by
     // clock. Audio keeps the slider alone.
@@ -1018,23 +1033,66 @@ function renderFramesChoice(sections) {
     $("jm-frame-end-wrap").classList.toggle("d-none", single);
     $("jm-trim-range").classList.toggle("d-none", single);
     $("jm-trim-start-name").textContent = single ? "Frame at" : "Start";
-    $("jm-frame-start-cap").textContent = single ? "This frame" : "First frame";
+    $("jm-frame-start").closest("button").setAttribute("aria-label", single ? "Enlarge the frame" : "Enlarge the first frame");
+    $("jm-trim-thumb-start").setAttribute("aria-label", single ? "Frame" : "Trim start");
+    for (const button of document.querySelectorAll("#jm-trim-start-field .frame-step")) button.classList.toggle("d-none", !single);
+    layOutTrim(on, single);
     $("jm-trim-help").textContent = single
         ? "Drag to choose the frame, or type an exact time. Hold Shift to move one frame at a time."
         : trimHasPictures()
             ? "Drag either end, or type an exact time. It moves in whole seconds; hold Shift to move one frame at a time."
             : "Drag either end, or type an exact time. It moves in whole seconds; hold Shift to move a tenth of a second at a time.";
 
-    renderFramesEstimate();
+    // Cut on a keyframe, not on the frame shown.
+    $("jm-trim-copy-note").classList.toggle("d-none", on || !sections.video || $("jm-vmode").value !== "copy");
+
+    renderKept();
     requestFramePreviews();
 }
 
-/** How many images this is about to write, live as the span changes. */
-function renderFramesEstimate() {
-    const sample = modalSample();
-    const mode = modalMode($("jm-target").value || null);
-    $("jm-frames-estimate").textContent =
-        display.describeOutput(mode, readTrim(), sample?.meta) ?? "";
+/**
+ * Put the trim's parts in order. A span has its times over the slider and its
+ * two pictures under it; one frame has one large picture over both. The parts
+ * themselves move, not only their looks, so Tab follows what's seen.
+ */
+function layOutTrim(frames, single) {
+    const wrap = $("jm-trim-wrap");
+    wrap.classList.toggle("frames", frames);
+    if (wrap.classList.contains("single-frame") === single) return;
+    wrap.classList.toggle("single-frame", single);
+    const fields = [wrap.querySelector(".trim-fields"), $("jm-trim-error")];
+    const pictures = $("jm-frame-previews");
+    wrap.prepend(...(single ? [pictures, $("jm-trim-slider"), ...fields] : [...fields, $("jm-trim-slider"), pictures]));
+}
+
+/** What the span covers and how many images that is about to write, live as it changes. */
+function renderKept() {
+    const kept = $("jm-trim-kept");
+    const span = display.formatTimecode(trimState.end - trimState.start) ?? "0:00";
+    if (!framesMode() || isSingleFrame()) {
+        kept.classList.remove("stacked");
+        kept.textContent = isSingleFrame() ? "" : `Keeping ${span}`;
+        return;
+    }
+    const meta = trimSample()?.meta;
+    const line = (time, images) => [
+        frameEl("span", "", { textContent: `Covering ${time}` }),
+        ...(images ? [frameEl("span", "dot", { textContent: " · " }), frameEl("span", "", { textContent: images })] : []),
+    ];
+    kept.replaceChildren(...line(span, display.describeOutput("frames", readTrim(), meta)));
+    // One line or two is settled by the longest text this file can give, so it
+    // never changes during a drag.
+    const longest = `${display.formatTimecode(Math.floor(trimState.duration)) ?? "0:00"}.000`;
+    $("jm-trim-kept-ruler").replaceChildren(...line(longest, display.describeOutput("frames", null, meta)));
+    fitKept();
+}
+
+function fitKept() {
+    const kept = $("jm-trim-kept"), row = kept.parentElement;
+    if (!row.clientWidth) return;
+    const boxes = [...row.querySelectorAll(".trim-field")].reduce((sum, field) => sum + field.offsetWidth, 0);
+    const room = row.clientWidth - boxes - 2 * parseFloat(getComputedStyle(row).columnGap);
+    kept.classList.toggle("stacked", kept.childElementCount > 1 && $("jm-trim-kept-ruler").offsetWidth > room);
 }
 
 function setFrameMode(next) {
@@ -1075,6 +1133,15 @@ function setupTrim() {
         ? Math.min(trimState.pendingEnd, duration)
         : duration;
     trimState.pendingEnd = null;
+    // One frame starts from the middle, which is what the conversion takes when
+    // no position is asked for: the first is a fade-in or a black slate often enough.
+    if (isSingleFrame()) {
+        if (trimState.start === 0 && !trimState.placed) trimState.middle = true;
+        if (trimState.middle) trimState.start = Math.round(((trimSample()?.meta?.duration || duration) / 2) * 1000) / 1000;
+    } else if (trimState.middle) {
+        trimState.middle = false;
+        trimState.start = 0;
+    }
     renderTrim();
 }
 
@@ -1096,16 +1163,19 @@ function renderTrim() {
     setTrimEntryError("end", null);
     // The same span means different things: a trim keeps a stretch of the
     // result, a frame range covers a stretch of the source.
-    const span = display.formatTimecode(end - start) ?? "0:00";
-    $("jm-trim-kept").textContent = isSingleFrame() ? "" : `${framesMode() ? "covering" : "keeping"} ${span}`;
+    renderKept();
+    renderSingleSteps();
+    describeThumb($("jm-trim-thumb-start"), start, duration);
+    describeThumb($("jm-trim-thumb-end"), end, duration);
+    redrawFrameView();
+}
 
-    for (const [id, value] of [["jm-trim-thumb-start", start], ["jm-trim-thumb-end", end]]) {
-        const thumb = $(id);
-        thumb.setAttribute("aria-valuemin", "0");
-        thumb.setAttribute("aria-valuemax", String(Math.round(duration)));
-        thumb.setAttribute("aria-valuenow", String(Math.round(value)));
-        thumb.setAttribute("aria-valuetext", kit.format.formatDuration(value) ?? "");
-    }
+/** Say where a handle is, as exactly as its box does. */
+function describeThumb(thumb, seconds, duration) {
+    thumb.setAttribute("aria-valuemin", "0");
+    thumb.setAttribute("aria-valuemax", String(duration));
+    thumb.setAttribute("aria-valuenow", String(seconds));
+    thumb.setAttribute("aria-valuetext", display.formatTimecode(seconds) ?? "");
 }
 
 /** Read the slider back as a spec, omitting bounds that were never moved. */
@@ -1116,7 +1186,8 @@ function readTrim() {
     // millisecond, not the hundredth: a frame at 29.97fps is 33.4ms long.
     const round = (v) => Math.round(v * 1000) / 1000;
     return {
-        start: start > 0 ? round(start) : null,
+        // A single frame says so even at 0:00: with no start, it's the middle one.
+        start: isSingleFrame() ? (trimState.middle ? null : round(start)) : start > 0 ? round(start) : null,
         // One frame is a position, not a span, so it carries no end. Leaving one
         // on would put a pointless -t beside the -frames:v 1 that already says
         // how much is wanted.
@@ -1150,29 +1221,39 @@ function commitTrimEntry(which) {
         schedulePreview();
         return;
     }
-    trimState[which] = result.value;
+    setTrimPoint(which, result.value);
+}
+
+/** Put one end of the trim exactly there, and show it everywhere. */
+function setTrimPoint(which, seconds) {
+    trimState[which] = seconds;
+    if (which === "start") Object.assign(trimState, { placed: true, middle: false });
     renderTrim();
-    renderFramesEstimate();
     requestFramePreviews();
     schedulePreview();
 }
 
 /** One step of the trim control for the file on show, coarse or fine. */
 function currentTrimStep(fine) {
-    return display.trimStep(modalSample()?.meta, fine);
+    return display.trimStep(trimSample()?.meta, fine);
 }
 
 function moveTrimHandle(handle, seconds, fine = false) {
     const step = currentTrimStep(fine);
-    trimState[handle] = display.placeTrimHandle(handle, seconds, { ...trimState, step });
-    renderTrim();
-    renderFramesEstimate();
-    requestFramePreviews();
-    schedulePreview();
+    setTrimPoint(handle, display.placeTrimHandle(handle, seconds, { ...trimState, step }));
 }
 
 function initTrimSlider() {
-    const slider = $("jm-trim-slider");
+    const pictures = ["start", "end"].map((which) => {
+        const { figure, img } = frameFigure(which);
+        figure.id = `jm-frame-${which}-wrap`;
+        img.id = `jm-frame-${which}`;
+        return figure;
+    });
+    $("jm-frame-previews").append(...pictures);
+    $("jm-trim-start-input").before(frameStepButton(-1, () => stepSingleFrame(-1)));
+    $("jm-trim-start-input").after(frameStepButton(1, () => stepSingleFrame(1)));
+    new ResizeObserver(fitKept).observe($("jm-trim-kept").parentElement);
 
     for (const which of ["start", "end"]) {
         const input = $(`jm-trim-${which}-input`);
@@ -1184,11 +1265,8 @@ function initTrimSlider() {
         });
     }
 
-    wireTrimHandles(slider, { start: $("jm-trim-thumb-start"), end: $("jm-trim-thumb-end") }, {
-        span: () => (trimState.available ? trimState : null),
-        step: currentTrimStep,
-        move: moveTrimHandle,
-    });
+    wireTrimPanel($("jm-trim-wrap"), $("jm-trim-slider"),
+        { start: $("jm-trim-thumb-start"), end: $("jm-trim-thumb-end") }, modalTrim);
 }
 
 function fillSelect(select, options, current, placeholder) {
@@ -1276,7 +1354,7 @@ function loadSettingsIntoForm(settings) {
     $("jm-arate").value = a.sampleRate ?? "";
     $("jm-achannels").value = a.channels ?? "";
 
-    trimState.start = t.start ?? 0;
+    Object.assign(trimState, { start: t.start ?? 0, placed: t.start != null, middle: false });
     trimState.pendingEnd = t.end ?? null;
 
     // Codec and quality selects depend on the target, so they are populated by
@@ -1389,6 +1467,9 @@ function syncModalControls() {
         const wanted = slider.dataset.wanted;
         slider.value = wanted !== "" && wanted !== undefined ? wanted : q.default;
         $("jm-iquality-value").textContent = slider.value;
+        // Room for the longest number this format has, so the slider keeps its
+        // length as it's dragged.
+        $("jm-iquality-value").style.setProperty("--digits", String(q.max).length);
         $("jm-iquality-note").textContent = q.inverted
             ? `${q.min} is best quality, ${q.max} is smallest file.`
             : `${q.max} is best quality, ${q.min} is smallest file.`;
@@ -1414,7 +1495,7 @@ function syncModalControls() {
     mirror.disabled = !canMirror;
     mirror.textContent = canMirror
         ? "Mirror the source folders"
-        : "Mirror the source folders (add a folder to use this)";
+        : "Mirror the source folders (Add a folder to use this)";
     if (!canMirror && $("jm-routing").value === "mirror") $("jm-routing").value = "alongside";
 
     schedulePreview();
@@ -1494,7 +1575,7 @@ function readSettingsFromForm() {
 /** Debounced live preview, built by the real argument builder in main. */
 function schedulePreview() {
     clearTimeout(previewTimer);
-    previewTimer = setTimeout(async () => {
+    const mine = previewTimer = setTimeout(async () => {
         const target = $("jm-target").value;
         const sample = jobs.find(j => modalScope.includes(j.id));
         if (!target || !sample) {
@@ -1510,6 +1591,8 @@ function schedulePreview() {
         const result = await api.previewJob(
             { inputPath: sample.filePath, targetExt: target, ...settings,
               output: withMirrorRoot(sample, settings.output) });
+        // Another change was made while this one was worked out.
+        if (mine !== previewTimer) return;
         $("jm-preview").textContent = `ffmpeg ${result.args.join(" ")}`;
 
         // One command can only describe one file, and a bulk edit is usually
@@ -1660,7 +1743,7 @@ function announce(results) {
     if (failed.length > 0) {
         // One toast, not one blocking dialog per failure. The per-card status
         // carries each individual reason.
-        const detail = failed.length === 1 ? ` — ${failed[0].error ?? "unknown error"}` : "";
+        const detail = failed.length === 1 ? `: ${failed[0].error ?? "Unknown error"}` : "";
         kit.ui.toast(`${kit.format.countOf(failed.length, "file")} failed to convert${detail}`, { type: "danger", timeout: 0 });
     }
     // Skipped files were left out by choice ("File Already Exists"), so they're said as skipped, not cancelled.
@@ -1816,7 +1899,7 @@ function joinClipMetaText(clip) {
     const bits = [kit.format.formatDuration(clip.meta.duration)];
     if (clip.meta.video) bits.push(`${clip.meta.video.width}×${clip.meta.video.height}`);
     if (span != null && Math.abs(span - clip.meta.duration) > 0.05) {
-        bits.push(`keeping ${display.formatTimecode(span)}`);
+        bits.push(`Keeping ${display.formatTimecode(span)}`);
     }
     // A length that can't be known leaves no empty part before the first dot.
     return bits.filter(Boolean).join(" · ");
@@ -1855,7 +1938,7 @@ function buildJoinRow(clip, index) {
     // anyone trims.
     const open = joinTrimOpen === clip.id;
     const canTrim = joinClipDuration(clip) > 0;
-    const trimmed = clip.trim.start != null || clip.trim.end != null;
+    const trimmed = isJoinClipTrimmed(clip);
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = `btn btn-sm join-trim-toggle d-inline-flex align-items-center gap-1 ${open ? "btn-secondary" : "btn-outline-secondary"}`;
@@ -1913,6 +1996,7 @@ function buildJoinTrim(clip, metaLine, toggle) {
             id: `${uid}-${which}`, type: "text", inputMode: "decimal", spellcheck: false, autocomplete: "off",
         });
         input.setAttribute("aria-describedby", `${uid}-error`);
+        wrap.dataset.handle = which;
         wrap.append(el("label", "form-label", { htmlFor: input.id, textContent: label }), input);
         return { wrap, input };
     };
@@ -1936,14 +2020,8 @@ function buildJoinTrim(clip, metaLine, toggle) {
     const thumbs = { start: thumb("start", "Trim start"), end: thumb("end", "Trim end") };
     slider.append(el("div", "trim-track"), range, thumbs.start, thumbs.end);
 
-    const frame = (caption) => {
-        const figure = el("figure", "frame-preview");
-        const img = el("img", "", { alt: "" });
-        figure.append(img, el("figcaption", "", { textContent: caption }));
-        return { figure, img };
-    };
-    const first = frame("First frame");
-    const last = frame("Last frame");
+    const first = frameFigure("start");
+    const last = frameFigure("end");
     const previews = el("div", "frame-previews");
     previews.append(first.figure, last.figure);
 
@@ -1977,20 +2055,10 @@ function buildJoinTrim(clip, metaLine, toggle) {
         endField.input.value = display.formatTimecode(span.end) ?? "";
         setError("start", null);
         setError("end", null);
-        kept.textContent = `keeping ${display.formatTimecode(span.end - span.start) ?? "0:00"}`;
-        for (const handle of ["start", "end"]) {
-            const t = thumbs[handle];
-            t.setAttribute("aria-valuemin", "0");
-            t.setAttribute("aria-valuemax", String(Math.round(duration)));
-            t.setAttribute("aria-valuenow", String(Math.round(span[handle])));
-            t.setAttribute("aria-valuetext", kit.format.formatDuration(span[handle]) ?? "");
-        }
-        if (pictures) {
-            paintFrames(clip.filePath, duration, [
-                [first.img, span.start],
-                [last.img, lastKeptAt(span.start, span.end, clip.meta)],
-            ]);
-        }
+        kept.textContent = `Keeping ${display.formatTimecode(span.end - span.start) ?? "0:00"}`;
+        for (const handle of ["start", "end"]) describeThumb(thumbs[handle], span[handle], duration);
+        if (pictures) paintFrames(trim, [[first.img, "start"], [last.img, "end"]]);
+        redrawFrameView();
     };
 
     // The clip keeps only the ends that were moved, exactly as Advanced
@@ -2001,19 +2069,31 @@ function buildJoinTrim(clip, metaLine, toggle) {
         clip.trim.end = span.end >= duration ? null : round(span.end);
         paint();
         metaLine.textContent = joinClipMetaText(clip);
-        toggle.lastChild.textContent = clip.trim.start != null || clip.trim.end != null ? "Trimmed" : "Trim";
+        toggle.lastChild.textContent = isJoinClipTrimmed(clip) ? "Trimmed" : "Trim";
+        // A trimmed clip is what decides between copying and re-encoding.
+        renderJoinPlan();
         renderJoinActions();
     };
 
-    const step = (fine) => display.trimStep(clip.meta, fine);
-    wireTrimHandles(slider, thumbs, {
-        span: () => span,
-        step,
+    // A file added just before the enlarged frame opens can rebuild the list
+    // under it. The panel there now is the one that answers.
+    const replacement = () => (joinTrims.get(clip) === trim ? null : joinTrims.get(clip));
+    const trim = {
+        source: () => clip,
+        single: () => false,
+        span: () => replacement()?.span() ?? span,
+        spec: () => clip.trim,
         move: (handle, seconds, fine = false) => {
-            span[handle] = display.placeTrimHandle(handle, seconds, { ...span, step: step(fine) });
+            trim.set(handle, display.placeTrimHandle(handle, seconds, { ...trim.span(), step: display.trimStep(clip.meta, fine) }));
+        },
+        set: (handle, seconds) => {
+            if (replacement()) return replacement().set(handle, seconds);
+            span[handle] = seconds;
             commit();
         },
-    });
+    };
+    joinTrims.set(clip, trim);
+    wireTrimPanel(panel, slider, thumbs, trim);
 
     for (const [which, { input }] of [["start", startField], ["end", endField]]) {
         // Checked when the box is left or Enter is pressed, not on every
@@ -2021,8 +2101,7 @@ function buildJoinTrim(clip, metaLine, toggle) {
         const take = () => {
             const result = display.checkTrimEntry(which, input.value, span);
             if (result.error) { setError(which, result.error); return; }
-            span[which] = result.value;
-            commit();
+            trim.set(which, result.value);
         };
         input.addEventListener("change", take);
         input.addEventListener("keydown", (e) => {
@@ -2047,6 +2126,18 @@ function iconButton(icon, title, onClick, disabled = false) {
     button.appendChild(glyph);
     button.addEventListener("click", onClick);
     return button;
+}
+
+function isJoinClipTrimmed(clip) {
+    return clip.trim.start != null || clip.trim.end != null;
+}
+
+const joinTrims = new WeakMap();   // the open trim of each clip, as frame-view.js uses it
+
+/** How the clips as they stand would be joined. */
+function joinPlan(metas) {
+    return display.describeJoinPlan(display.compareClips(metas),
+        { targetExt: $("join-format").value || null, metas, trimmed: joinClips.some(isJoinClipTrimmed) });
 }
 
 function joinMetas() {
@@ -2082,11 +2173,11 @@ function renderJoinPlan() {
     }
     if (joinClips.length < 2) {
         box.className = "join-plan";
-        box.textContent = "Add another file — a join needs at least two.";
+        box.textContent = "Add another file. A join needs at least two.";
         return;
     }
 
-    const plan = display.describeJoinPlan(display.compareClips(metas), { targetExt: $("join-format").value || null, metas });
+    const plan = joinPlan(metas);
     box.className = `join-plan is-${plan.strategy === "demuxer" ? "copy" : plan.strategy === "filter" ? "encode" : "blocked"}`;
     box.textContent = "";
     box.appendChild(Object.assign(document.createElement("div"), { textContent: plan.headline }));
@@ -2101,8 +2192,8 @@ function renderJoinPlan() {
 function joinStrategy() {
     const metas = joinMetas();
     if (metas.length < joinClips.length || joinClips.length < 2) return null;
-    // The plan's own strategy: matching clips are copied only into their own container.
-    const plan = display.describeJoinPlan(display.compareClips(metas), { targetExt: $("join-format").value || null, metas });
+    // The plan's own strategy: matching clips are copied only whole, and only into their own container.
+    const plan = joinPlan(metas);
     return plan.strategy === "blocked" ? null : plan.strategy;
 }
 

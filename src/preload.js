@@ -64,9 +64,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     probeFile: (filePath)    => ipcRenderer.invoke(CH.PROBE_FILE, filePath),
 
     /**
-     * One frame, decoded at a timestamp, as a data URL — or null if the source
-     * will not give one up. Used to choose a frame by looking at it rather than
-     * by guessing a number.
+     * The first or last frame a trim keeps, as a data URL, with its neighbours
+     * if asked for, or null if the source will not give one up. Used to choose
+     * a frame by looking at it rather than by guessing a number.
      */
     previewFrame: (request) => ipcRenderer.invoke(CH.PREVIEW_FRAME, request),
     scanPaths: (paths, opts) => ipcRenderer.invoke(CH.FS_SCAN, paths, opts),

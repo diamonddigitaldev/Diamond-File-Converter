@@ -115,7 +115,7 @@ function normalise(raw, inputPath) {
         return {
             ok: false,
             inputPath,
-            error: "FFmpeg cannot read this file. Animated WebP is the usual cause — the bundled build does not support it.",
+            error: "FFmpeg can't read this file. It may be an animated WebP, which isn't supported.",
         };
     }
 
@@ -151,6 +151,9 @@ function normalise(raw, inputPath) {
             width: toNumber(primaryVideo.width),
             height: toNumber(primaryVideo.height),
             fps: parseFrameRate(primaryVideo.avg_frame_rate) ?? parseFrameRate(primaryVideo.r_frame_rate),
+            // The rate ffmpeg writes it at where the output's has to be constant.
+            // Well over the average for a recording that is mostly still.
+            tickRate: parseFrameRate(primaryVideo.r_frame_rate),
             pixelFormat: primaryVideo.pix_fmt ?? null,
             bitrate: toNumber(primaryVideo.bit_rate),
 

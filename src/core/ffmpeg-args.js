@@ -50,9 +50,15 @@ function buildArgs(job, opts = {}) {
     const args = ["-hide_banner", "-nostdin"];
     args.push(overwrite ? "-y" : "-n");
 
+    const videoMode = job.video?.mode ?? STREAM_MODE.ENCODE;
+    const audioMode = job.audio?.mode ?? STREAM_MODE.ENCODE;
+
     // -- Input ---------------------------------------------------------------
 
     const { start, end } = job.trim ?? {};
+    const copying = videoMode === STREAM_MODE.COPY;
+    // How much is kept, where the end was moved.
+    const span = mode !== formats.MODE.ASSEMBLE && end != null && end > (start ?? 0) ? end - (start ?? 0) : null;
 
     // A single frame with no position asked for is taken from the middle. Frame
     // zero is a fade-in or a black slate often enough that it is the wrong
@@ -73,23 +79,25 @@ function buildArgs(job, opts = {}) {
         args.push("-loop", "1", "-framerate", String(fps), "-i", job.inputPath);
         args.push("-t", formatSeconds(durationOrDefault(job, DEFAULT_STILL_DURATION)));
     } else {
+        // Paired with the seek above, so it counts from the seek point rather
+        // than from the start of the source. Before -i, where it stops the
+        // reading: after it, ffmpeg compares the limit with times already
+        // rounded to the output's frame rate, which kept a frame too many or
+        // too few whenever a cut fell between two frames. Copied streams have
+        // no filter to finish the job, and are limited on the way out.
+        if (span != null && !copying) args.push("-t", formatSeconds(span));
         args.push("-i", job.inputPath);
-    }
-
-    // Output-side duration. Paired with the input seek above, so it counts from
-    // the seek point rather than from the start of the source.
-    if (end != null && mode !== formats.MODE.ASSEMBLE) {
-        const from = start ?? 0;
-        if (end > from) args.push("-t", formatSeconds(end - from));
+        if (span != null && copying) args.push("-t", formatSeconds(span));
     }
 
     // -- Stream selection and filtering --------------------------------------
 
-    const videoMode = job.video?.mode ?? STREAM_MODE.ENCODE;
-    const audioMode = job.audio?.mode ?? STREAM_MODE.ENCODE;
-
     const wantsPalette = target.ext === "gif" && videoMode !== STREAM_MODE.DROP;
     const videoFilters = buildVideoFilters(job, mode);
+    // The exact end: every frame before it, and none from it on. core/frames.js
+    // follows the same rule, so the last frame shown is the last one written.
+    const hasPicture = target.kind !== formats.KIND.AUDIO && mode !== formats.MODE.EXTRACT;
+    if (span != null && !copying && hasPicture) videoFilters.unshift(trimFilter(span));
 
     if (wantsPalette) {
         // A generated palette is the difference between a usable GIF and a
@@ -121,6 +129,28 @@ function buildArgs(job, opts = {}) {
         }
         if (codec && NEEDS_YUV420P.has(codec)) {
             args.push("-pix_fmt", "yuv420p");
+        }
+        // The trim filter ends the picture on its last frame but not how long
+        // that one is held, and a still screen can hold a frame for minutes.
+        // Where the output's rate is constant ffmpeg repeats it, which -t stops:
+        // two frames late, as evening out can put the last one that far on.
+        // evenOut() closes the picture itself, and needs no help that could cost
+        // it a frame. Where the rate isn't constant the frame is written once
+        // with its length, which is cut.
+        if (span != null && hasPicture && mode === formats.MODE.TRANSCODE) {
+            const { kept } = job.trim;
+            const evened = kept && evensOut(job);
+            if (!evened) args.push("-t", formatSeconds(span + 2 / outputRate(job)));
+            const upTo = (seconds) => `max(1\\,${formatSeconds(seconds)}/TB-PTS)`;
+            const short = `min(DURATION\\,${upTo(span)})`;
+            // Many files don't say how long a frame is held, only when the next
+            // one comes. The next is past the cut, so the last is given its
+            // length here, from when it was read to go. Told from the one before
+            // by half a tick of the clock both were rounded to, and a hair more: a
+            // tie goes up, and the time read can be a tick of the source low.
+            const tick = 1 / Math.min(packetClock(job), 500);
+            args.push("-bsf:v", `setts=pts=PTS:dts=DTS:duration=${kept && !evened
+                ? `if(gt(PTS*TB\\,${(kept.last - tick / 2 + 2e-5).toFixed(6)})\\,${upTo(kept.until)}\\,${short})` : short}`);
         }
     }
 
@@ -183,18 +213,14 @@ function buildArgs(job, opts = {}) {
  * ffmpeg starts, and this module does not touch the filesystem — the runner
  * writes what this returns and passes back the path it wrote it to.
  *
- * Trim survives on the copy path through inpoint/outpoint, which snap to the
- * nearest keyframe exactly as -ss does with -c copy elsewhere here.
+ * Whole clips only. Copying can't cut on every frame, so a join with a
+ * trimmed clip is re-encoded instead (display.js, describeJoinPlan()).
  */
 function buildConcatList(clips) {
     return (clips ?? []).map((clip) => {
         // ffmpeg's own escaping for this file: single quotes around the path,
         // and a quoted apostrophe closes, escapes and reopens.
-        const lines = [`file '${String(clip.inputPath).replace(/'/g, "'\\''")}'`];
-        const { start, end } = clip.trim ?? {};
-        if (start != null && start > 0) lines.push(`inpoint ${formatSeconds(start)}`);
-        if (end != null && end > 0) lines.push(`outpoint ${formatSeconds(end)}`);
-        return lines.join("\n");
+        return `file '${String(clip.inputPath).replace(/'/g, "'\\''")}'`;
     }).join("\n") + "\n";
 }
 
@@ -228,8 +254,8 @@ function buildJoinArgs(spec, opts = {}) {
         for (const clip of clips) {
             const { start, end } = clip.trim ?? {};
             if (start != null && start > 0) args.push("-ss", formatSeconds(start));
-            // -t before -i limits what is read from *this* input, which keeps
-            // the trim out of the filter graph entirely.
+            // -t before -i limits what is read from *this* input. The graph's
+            // own trim then ends the picture on the exact frame.
             if (end != null && end > (start ?? 0)) args.push("-t", formatSeconds(end - (start ?? 0)));
             args.push("-i", clip.inputPath);
         }
@@ -283,9 +309,11 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
     const chains = [];
     const inputs = [];
 
-    clips.forEach((_clip, i) => {
+    clips.forEach((clip, i) => {
         if (wantsVideo) {
             const steps = [];
+            const { start, end } = clip.trim ?? {};
+            if (end != null && end > (start ?? 0)) steps.push(trimFilter(end - (start ?? 0)));
             if (width && height) {
                 // Fit inside the frame and pad, rather than stretching a clip
                 // that does not share the others' shape.
@@ -293,7 +321,7 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
                 steps.push(`pad=${width}:${height}:-1:-1:color=black`);
             }
             steps.push("setsar=1");
-            steps.push(`fps=${fps}`);
+            steps.push(...evenOut(fps, clip.trim));
             steps.push("format=yuv420p");
             chains.push(`[${i}:v]${steps.join(",")}[v${i}]`);
             inputs.push(`[v${i}]`);
@@ -318,6 +346,82 @@ function largest(clips, pick) {
     return values.length > 0 ? Math.max(...values) : null;
 }
 
+/** Keep the frames before `span`, counted from the seek point. */
+function trimFilter(span) {
+    return `trim=end=${formatSeconds(span)}`;
+}
+
+/**
+ * The rate a constant-rate output is written at, or a little under. The clock's
+ * rate, not the average, which a still screen can bring under one a second; but
+ * a clock can also be far finer than any frame, and then the average is nearer.
+ */
+function outputRate(job) {
+    const { fps, tickRate } = job.inputMeta?.video ?? {};
+    return job.video?.fps || Math.min(tickRate || Infinity, Math.max(fps || 0, DEFAULT_ASSEMBLE_FPS));
+}
+
+/**
+ * The rate ffmpeg times packets by where frames keep their own times: the one
+ * the source states, unless that's so far above its average that ffmpeg goes by
+ * the average instead (av_guess_frame_rate()).
+ */
+function packetClock(job) {
+    const { fps, tickRate } = job.inputMeta?.video ?? {};
+    return (tickRate > 210 && fps < 70 ? fps : tickRate) || outputRate(job);
+}
+
+/** Does this conversion write a picture that was trimmed? Copying one keeps whole stretches, whatever the trim. */
+function trimsPicture(job) {
+    const target = formats.getFormat(job.output?.ext);
+    return (job.trim?.start > 0 || job.trim?.end != null)
+        && (job.mode === formats.MODE.TRANSCODE || job.mode === formats.MODE.FRAMES)
+        && (job.video?.mode ?? STREAM_MODE.ENCODE) === STREAM_MODE.ENCODE
+        && target?.kind !== formats.KIND.AUDIO
+        && job.inputMeta?.hasVideo !== false && !job.inputMeta?.isStill;
+}
+
+/** Does it also put that picture on another frame rate? */
+function evensOut(job) {
+    return Boolean(job.video?.fps) && trimsPicture(job);
+}
+
+/**
+ * Put frames on an even clock of `fps` a second.
+ *
+ * ffmpeg's fps filter shows, for each tick, the last frame to round to it. Of
+ * frames closer together than that, or timed unevenly, it can drop the first or
+ * the last, which on a trimmed clip are the two frames someone chose. So those
+ * two are put on ticks of their own, which nothing else may take, and the clip
+ * is held open until the last one's tick and closed right after it. Held open
+ * for a minute, not for good: with an untrimmed clip after it in a join, ffmpeg
+ * would go on padding and never reach the next.
+ *
+ * `trim.kept` is the times of the two and of the end, counted from the seek
+ * point, as read from the source (frames.js, readKeptEnds()). Without them only
+ * the first can be placed.
+ */
+function evenOut(fps, trim) {
+    const { start, end, kept } = trim ?? {};
+    if (!(start > 0) && end == null) return [`fps=${fps}`];
+    if (!kept) return [`setpts='max(PTS,gt(N,0)*(round(STARTPTS*TB*${fps})+0.51)/(${fps}*TB))'`, `fps=${fps}`];
+
+    const first = Math.round(kept.first * fps);
+    // One past the last tick: as many as the frames kept last for, held ones too.
+    const several = kept.last > kept.first;
+    const stop = first + Math.max(several ? 2 : 1, Math.round((kept.until - kept.first) * fps));
+    const last = several ? Math.max(first + 1, Math.min(stop - 1, Math.round(kept.last * fps))) : first;
+    const at = (tick) => ((tick / fps).toFixed(6));
+    const between = `clip(T,${at(first + 0.51)},${at(last + 0.4)})`;
+    // A millisecond's grace, since a container may keep times no finer.
+    const ending = `${at(last)}+max(0,T-${kept.last.toFixed(6)})`;
+    const placed = `if(eq(N,0),${at(first)},if(gte(T,${(kept.last - 0.001).toFixed(6)}),${ending},${between}))`;
+    // Padded before the times are changed: from ffmpeg 7, which Linux has, a
+    // stream has no frame rate after that, and padding without one adds nothing.
+    return ["settb=AVTB", `tpad=stop_duration=${at(stop - last + 60 * fps)}:stop_mode=clone`,
+        `setpts='(${several ? placed : ending})/TB'`, `fps=${fps}`, `trim=end=${at(stop)}`];
+}
+
 /** The video filter chain, in application order. */
 function buildVideoFilters(job, mode) {
     const filters = [];
@@ -326,8 +430,9 @@ function buildVideoFilters(job, mode) {
     if (scale) filters.push(scale);
 
     // fps is an input flag for assembly, so only apply it as a filter elsewhere.
-    if (job.video?.fps && mode !== formats.MODE.ASSEMBLE) {
-        filters.push(`fps=${job.video.fps}`);
+    // One frame has no rate, and changing it would only pick another frame.
+    if (job.video?.fps && mode !== formats.MODE.ASSEMBLE && mode !== formats.MODE.THUMBNAIL) {
+        filters.push(...evenOut(job.video.fps, job.trim));
     }
 
     if (Array.isArray(job.filters)) {
@@ -465,6 +570,7 @@ function buildFrameCountArgs(inputPath) {
 }
 
 module.exports = {
+    trimsPicture,
     buildArgs,
     buildJoinArgs,
     buildFrameCountArgs,

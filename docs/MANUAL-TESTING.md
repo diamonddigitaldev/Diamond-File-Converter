@@ -756,8 +756,8 @@ What changed, and so what to poke at:
 - [x] Queue a video of a minute or so and set its format to **PNG**.
 - [x] The card shows roughly how many images that is, in amber, under the format
       row. Click that line — **Advanced options opens.**
-- [x] The section is headed **Frames**, not Trim, and offers **Every frame in
-      the range** / **A single frame**.
+- [x] The section is headed **Frames**, not Trim, and offers **Frames in Range** /
+      **Single Frame**.
 - [x] A preview of the actual frame appears at each end of the span, with its
       timestamp beneath. **The right-hand one is not blank** *(the end handle
       sits exactly at the duration, where there is no frame to decode — it is
@@ -767,13 +767,12 @@ What changed, and so what to poke at:
 - [x] Drag quickly back and forth, then stop. The preview that settles matches
       where you actually stopped, not somewhere you passed through.
 - [x] The readout says **covering** a span, not "keeping" one.
-- [x] Press **A single frame**: one handle, one preview, the readout clears, and
-      the count reads **1 image**.
-- [x] Apply, and the card now reads **1 image**.
-- [x] Reopen the dialog — it is still on **A single frame**.
+- [x] Press **Single Frame**: one handle, one preview, and the readout clears.
+- [x] Apply, and the card now reads **1 Image**.
+- [x] Reopen the dialog — it is still on **Single Frame**.
 - [x] Convert. Exactly **one** PNG lands, next to the source, and it is **not a
       black frame** *(an unspecified single frame is taken from the middle)*.
-- [x] Set a narrow range and **Every frame in the range**, convert, and count the
+- [x] Set a narrow range and **Frames in Range**, convert, and count the
       files. It matches roughly what the card promised, and only that stretch of
       the video is in there.
 - [x] The files are named `frame_000001.png` upwards and **sort in capture
@@ -928,7 +927,7 @@ found while fixing them, is fixed too.
       *(It used to say "keeping" until you dragged a handle — the slider painted
       before the section knew it was choosing frames.)*
 - [x] Drag a handle: still "covering".
-- [x] Switch to **A single frame**: the readout clears — one frame is a position,
+- [x] Switch to **Single Frame**: the readout clears — one frame is a position,
       not a span.
 - [x] Now change the format to **MP4** in the same dialog. The section is headed
       **Trim** again and reads **"keeping …"**. *(Found while fixing the above:
@@ -936,7 +935,7 @@ found while fixing them, is fixed too.
       thrown away the trim's end.)*
 - [x] Set a trim, Apply, convert — the output really is trimmed.
 - [x] Switch back to PNG in the same dialog: it remembers you had chosen
-      **A single frame**.
+      **Single Frame**.
 
 ### A failed conversion says why
 
@@ -1716,10 +1715,10 @@ A one-time migration now removes them, so the job model's own defaults govern.
       file, gave it a format so it read Ready, opened Advanced options,
       touched nothing but **If it already exists** → **Skip the file**, and
       pressed Apply. A green summary line now appears under the card's
-      metadata, reading `skip existing`. Also re-verified Overwrite
-      (`overwrite`) and Save as a new file (`save as new`) each produce their
+      metadata, reading `Skip Existing`. Also re-verified Overwrite
+      (`Overwrite`) and Save as a new file (`Save as New`) each produce their
       own summary line the same way, and that a codec change combined with a
-      conflict policy shows both, joined by `·` (e.g. `VP9 · skip existing`).
+      conflict policy shows both, joined by `·` (e.g. `VP9 · Skip Existing`).
       Full detail is in the new `## 2.0.0-alpha.5 — the QA failures, fixed`
       section under "The summary line reports the conflict policy".
 - [x] Do the same on a card that **already** had that exact format chosen — it
@@ -1898,17 +1897,17 @@ danger are white on colour.
 - [x] Queue a file, give it a format so it reads Ready. Verified.
 - [x] Open **Advanced options**, touch **nothing** except **If it already
       exists** → **Skip the file**. Apply. Verified.
-- [x] A green summary line now appears on the card, reading `skip existing`.
+- [x] A green summary line now appears on the card, reading `Skip Existing`.
       Verified — this is exactly the case that failed on 09-07 (a
       conflict-policy-only change produced no summary line at all). Now fixed.
-- [x] Repeat with **Overwrite** (`overwrite`) and **Save as a new file**
-      (`save as new`). Verified both — summary read `overwrite`, then
-      `save as new`.
+- [x] Repeat with **Overwrite** (`Overwrite`) and **Save as a new file**
+      (`Save as New`). Verified both — summary read `Overwrite`, then
+      `Save as New`.
 - [x] Set it back to **Ask me**: the summary line disappears again, because the
       default is not a change. Verified.
 - [x] Set a codec **and** a conflict policy: both appear, joined by `·`.
       Verified: codec VP9 + conflict policy "Skip the file" → summary line
-      read `VP9 · skip existing`.
+      read `VP9 · Skip Existing`.
 
 ### The conflict prompt can abort the run
 
@@ -2331,11 +2330,11 @@ picture).
 - [x] On the audio file there are no previews, just the boxes and slider.
 - [x] On the song with cover art (target MP3 or WAV) there are no previews
       either. Cover art is not a picture to trim through.
-- [x] Target **PNG** on the video, choose **A single frame**. The Start box is
+- [x] Target **PNG** on the video, choose **Single Frame**. The Start box is
       labelled **Frame at**, there is no End box, the handle is a round dot
-      sitting on its point, and the single preview is captioned **This frame**.
+      sitting on its point, and one large picture is over it.
       Type `0:04.2`. The command shows `-ss 4.2` and `-frames:v 1`.
-- [x] Switch to **Every frame in the range**. Both boxes and both handles come
+- [x] Switch to **Frames in Range**. Both boxes and both handles come
       back, and the end handle can be dragged all the way out.
 
 ### Nothing else moved
@@ -2715,7 +2714,7 @@ Use a video long enough to convert for ten seconds or more (a few minutes of
       **Convert**. While the first runs, both cards' **tune** icons are dimmed
       and do nothing when clicked, and both format selects are disabled. The
       second is still queued, so its are too.
-- [x] On a frames conversion (a video to PNG), the orange "about N images"
+- [x] On a frames conversion (a video to PNG), the orange "About N Images"
       line is not clickable while the job is in the batch.
 - [x] When the batch finishes, the tune icon, the image-count line and the
       format select all work again. Advanced Options opens, and Apply says
@@ -3153,3 +3152,95 @@ You need two long videos with the same name and different types, such as
 - [ ] Convert again, and press **Cancel** in Join. The join stops and the
       conversions carry on.
 - [ ] Start both and close the app. In Task Manager, no FFmpeg is left running.
+
+## Trim frames enlarge, and cut on the exact frame (2026-12-28)
+
+What changes in the app:
+
+- **A trim's pictures enlarge.** Press the First or Last frame picture, in
+  Advanced Options or Join, to see it large and step through frames until it's
+  right.
+- **The frame shown is the frame kept.** Exports could start or end one frame
+  off. They now cut on the frames shown, whatever the file's frame rate.
+- **A join with a trimmed clip is re-encoded.** Copying can't cut on an exact
+  frame. Matching clips with no trims are still copied.
+- **Advanced Options' frames are larger**, and Single Frame has one large
+  picture with Previous and Next frame buttons.
+- Times keep two decimals (`0:04.40`), and a card shows its trim exactly.
+
+> **Status: checked in the app on Linux with no window. Not yet run by hand on
+> Windows.**
+
+You need a video of a minute or so with sound, a phone or screen recording, and
+a 4K video.
+
+### The enlarged frame
+
+- [ ] Set the video to MKV, open Advanced Options and set a trim. Press the
+      First frame picture. It opens large, with the same frame.
+- [ ] Press → and ←. It moves one frame each time, and the time follows. Hold
+      Shift: it moves a second.
+- [ ] Hold → for a few seconds, then let go. It stops soon after.
+- [ ] Press **Last Frame**, or take hold of the other handle. The last frame
+      shows.
+- [ ] Type a time and press Enter. Type a wrong one: the line at the bottom
+      says why, in red.
+- [ ] Press Escape. Only the enlarged frame closes, and the trim keeps the
+      change. Press **Done** another time: the same.
+- [ ] Try to select the text in the window. You can't.
+- [ ] Do the same from a clip's Trim in Join.
+- [ ] Open the phone video's frame. It's the right way up and nothing scrolls.
+- [ ] Open the 4K video's frame and step quickly. A picture is always up, and
+      the right one lands within a second or two.
+- [ ] Shrink the window as far as it goes and open a frame. It all fits.
+
+### The exact frames
+
+- [ ] Set a trim whose first and last frames you'd recognise, note them and
+      convert to MKV. The file starts and ends on them.
+- [ ] Do the same with the phone or screen recording.
+- [ ] Set the video to **PNG** with a short range and convert. The first and
+      last images are the two frames shown.
+- [ ] In Join, trim a clip and join. The clip starts and ends on the frames
+      shown.
+- [ ] On Windows and on Linux: in Join, trim the first of two clips, leave the
+      second whole, and join. It finishes, and the second clip plays in full.
+- [ ] Start the same join with long 4K clips and press **Cancel** at once. It
+      says it was cancelled, and no file is left.
+- [ ] Trim a screen recording that ends on a still screen. The file is as long
+      as the trim.
+- [ ] Do that with a recording that has no sound, to MP4 and to MKV.
+- [ ] Trim a screen recording to a stretch where nothing moves at all, and
+      convert. The card says "Failed: This trim has no picture. Extend it.",
+      and no file is written. In Join, the message names the file.
+
+### The trim itself
+
+- [ ] Click a handle, its box or its picture. The other handle fades. ← and →
+      move that end a second, or a frame with Shift.
+- [ ] Drag a handle on the 4K video. The last picture blurs under a spinner
+      until the next is ready.
+- [ ] Set the video to **PNG**. Over the slider it says "Covering 0:04.40 ·
+      About 110 Images", and the row doesn't move as you drag.
+- [ ] Choose **Single Frame** without touching the slider. It shows the
+      middle, and converting writes that frame. Set it to `0`: the first frame
+      is written.
+- [ ] Switch between **Frames in Range** and **Single Frame**. Nothing below
+      moves.
+- [ ] Set the video to MKV and **Stream** to "Copy without re-encoding". By the
+      trim it says "Copying can keep a few extra frames."
+- [ ] Drag an image's **Quality**. The slider reaches the edge and keeps its
+      length.
+
+### What a card says is set
+
+- [ ] Set the video to MP4, "Copy without re-encoding", a trim and a name of
+      your own. The card says "Copy Video · Trim 0:04–0:08.40 · Renamed".
+- [ ] Set a video to **PNG**. The card says "About 1,500 Images", or "1 Image"
+      for a single frame. Click it: Advanced Options opens.
+
+### Join
+
+- [ ] Add two matching clips. It says "These match". Trim one: it says a clip
+      is trimmed, so they'll be re-encoded. Undo the trim: "These match" again.
+- [ ] Look at all of this in light and dark themes.

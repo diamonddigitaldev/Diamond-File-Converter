@@ -1,5 +1,4 @@
 const { app, dialog, shell } = require("electron");
-const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
@@ -9,17 +8,17 @@ const formats = require("./core/formats");
 const { createJob, createJoinJob, validateJob, validateJoin, defaultModeFor, STATUS } = require("./core/job");
 const { JobRunner, defaultConcurrency } = require("./core/runner");
 const { Batches } = require("./core/batches");
-const { buildArgs } = require("./core/ffmpeg-args");
+const { buildArgs, trimsPicture } = require("./core/ffmpeg-args");
+const { framesAt, readKeptEnds } = require("./core/frames");
 const probe = require("./core/probe");
 const paths = require("./core/paths");
 const scan = require("./core/scan");
 const { menuItems } = require("./menu");
 
-// Frame previews are decoration beside a slider, not content.
-const PREVIEW_FRAME_HEIGHT = 144;
-const PREVIEW_FRAME_TIMEOUT_MS = 5000;
-// How far back to step, in seconds, when a seek lands after the last picture.
-const PREVIEW_FRAME_BACKOFF = [0.25, 1, 5];
+// The most a trim's frames are decoded at: beside the slider, and enlarged.
+const PREVIEW_FRAME_SMALL = { width: 640, height: 360 };
+const PREVIEW_FRAME_LARGE = { width: 1600, height: 900 };
+const PREVIEW_FRAMES_AROUND = 7;
 
 const FILE_DIALOG_FILTERS = [
     { name: "Supported Files", extensions: formats.SUPPORTED_EXTENSIONS },
@@ -256,6 +255,29 @@ function runJobToCompletion(job) {
 // page only: a window of the app navigated anywhere else still has the
 // preload's bridge, and is refused before the handler runs.
 
+let reading = Promise.resolve();
+
+/**
+ * Read the frames a job's trims keep. One job at a time: every card of a batch
+ * is submitted at once, ahead of the runner's limit on how many run together.
+ */
+function readKeptEndsInTurn(job) {
+    if (!job.join && !trimsPicture(job)) return null;
+    const stopped = () => batches.isCancelled(job.id);
+    const mine = reading.then(() => (stopped() ? null : readKeptEnds(getFfmpegPath(), job, stopped)));
+    reading = mine.catch(() => {});
+    return mine;
+}
+
+/** What to say of a trim that would write a file with no picture in it, or none at all. */
+function noPicture(job, inputPath) {
+    const error = job.join
+        ? `The trim of ${path.basename(inputPath)} has no picture. Extend it.`
+        : "This trim has no picture. Extend it.";
+    kit.log.error(`${job.join ? "Join" : "Conversion"} refused for ${inputPath}: its trim keeps no frame.`);
+    return { jobId: job.id, status: STATUS.ERROR, error };
+}
+
 async function runSubmittedJob(spec) {
     const settings = appSettings();
 
@@ -295,8 +317,11 @@ async function runSubmittedJob(spec) {
         return { jobId: job.id, status: STATUS.ERROR, error: validation.errors[0] };
     }
 
+    const empty = await readKeptEndsInTurn(job);
+
     // Cancelled while its details were being read: the runner never had it.
     if (batches.isCancelled(job.id)) return { jobId: job.id, status: STATUS.CANCELLED };
+    if (empty) return noPicture(job, empty);
 
     const result = await runJobToCompletion(job);
 
@@ -328,6 +353,10 @@ async function runSubmittedJoin(spec) {
         kit.log.error(`Invalid join: ${validation.errors.join(" ")}`);
         return { jobId: job.id, status: STATUS.ERROR, error: validation.errors[0] };
     }
+
+    const empty = await readKeptEndsInTurn(job);
+    if (batches.isCancelled(job.id)) return { jobId: job.id, status: STATUS.CANCELLED };
+    if (empty) return noPicture(job, empty);
 
     const result = await runJobToCompletion(job);
     if (result.status === STATUS.ERROR) {
@@ -369,68 +398,26 @@ kit.ipc.handle(IPC.DIALOG_CHOOSE_OUTPUT, async () => {
 kit.ipc.handle(IPC.SHELL_OPEN_PATH, (_event, target) => shell.openPath(target));
 kit.ipc.handle(IPC.SHELL_SHOW_IN_FOLDER, (_event, target) => { shell.showItemInFolder(target); });
 /**
- * Decode a single frame for the dialog to show. Deliberately forgiving: a source
- * that will not seek, will not decode, or simply has no picture there resolves
- * to null and the dialog shows nothing. A missing preview must never be able to
- * block choosing a frame.
+ * The frame a trim starts or ends on, for the dialog to show, with its
+ * neighbours when they're asked for. Deliberately forgiving: a source that will
+ * not decode resolves to null and the dialog shows no picture. A missing
+ * preview must never be able to block choosing a frame.
  */
 kit.ipc.handle(IPC.PREVIEW_FRAME, async (_event, request) => {
-    const inputPath = request && request.inputPath;
-    const timestamp = Number(request && request.timestamp) || 0;
-    if (!inputPath) return null;
-
-    // The container's duration is often a little past the video's last frame,
-    // because the audio runs on longer. A seek into that gap decodes nothing and
-    // exits cleanly, which left the end preview blank; the frame worth showing
-    // there is the last one, a moment earlier.
-    let result = await grabFrame(inputPath, timestamp);
-    for (const back of PREVIEW_FRAME_BACKOFF) {
-        if (result !== "empty" || timestamp <= 0) break;
-        result = await grabFrame(inputPath, Math.max(0, timestamp - back));
-    }
-    return result === "empty" ? null : result;
-});
-
-/**
- * One frame at `timestamp` as a JPEG data URL. "empty" when ffmpeg ran cleanly
- * and found no picture there, which is worth stepping back from; null when it
- * failed, which is not.
- */
-function grabFrame(inputPath, timestamp) {
-    return new Promise((resolve) => {
-        const child = spawn(getFfmpegPath(), [
-            "-hide_banner", "-loglevel", "error",
-            // Seeking before -i is the fast path; frame-accurate enough for a
-            // thumbnail, and the difference is invisible at this size.
-            "-ss", String(timestamp),
-            "-i", inputPath,
-            "-frames:v", "1",
-            "-vf", `scale=-2:${PREVIEW_FRAME_HEIGHT}`,
-            "-f", "image2", "-c:v", "mjpeg", "-",
-        ], { windowsHide: true });
-
-        const chunks = [];
-        let settled = false;
-        const finish = (value) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            resolve(value);
-        };
-
-        // A pathological source must not leave an ffmpeg running behind a
-        // dialog the user has already closed.
-        const timer = setTimeout(() => { child.kill(); finish(null); }, PREVIEW_FRAME_TIMEOUT_MS);
-
-        child.stdout.on("data", (chunk) => chunks.push(chunk));
-        child.on("error", () => finish(null));
-        child.on("close", (code) => {
-            if (code !== 0) return finish(null);
-            if (chunks.length === 0) return finish("empty");
-            finish(`data:image/jpeg;base64,${Buffer.concat(chunks).toString("base64")}`);
-        });
+    const { inputPath, which, start, end, duration, fps, around, large } = request ?? {};
+    if (!inputPath || !(duration > 0)) return null;
+    const found = await framesAt(getFfmpegPath(), {
+        inputPath, which: which === "end" ? "end" : "start", start, end, duration, fps,
+        around: Math.min(PREVIEW_FRAMES_AROUND, Math.max(0, Math.trunc(Number(around)) || 0)),
+        ...(large ? PREVIEW_FRAME_LARGE : PREVIEW_FRAME_SMALL),
     });
-}
+    if (!found) return null;
+    return {
+        ...found,
+        frames: found.frames.map(({ jpeg, ...frame }) => (
+            { ...frame, data: `data:image/jpeg;base64,${jpeg.toString("base64")}` })),
+    };
+});
 
 kit.ipc.handle(IPC.APP_GET_FORMATS, () => ({
     conversionMap: formats.buildLegacyConversionMap(),
@@ -451,7 +438,7 @@ kit.ipc.handle(IPC.APP_GET_FORMATS, () => ({
 
 // Live ffmpeg preview for the New Job dialog. Runs the spec through the real
 // argument builder, so what the dialog shows is what will actually be executed.
-kit.ipc.handle(IPC.JOB_PREVIEW, (_event, spec) => {
+kit.ipc.handle(IPC.JOB_PREVIEW, async (_event, spec) => {
     try {
         const job = createJob(spec);
         const validation = validateJob(job);
@@ -465,6 +452,10 @@ kit.ipc.handle(IPC.JOB_PREVIEW, (_event, spec) => {
         // file" onto an existing target previews "clip (1).mp4" — which is what
         // will actually be written.
         const { outputPath } = paths.resolveOutputPath(job);
+        if (trimsPicture(job)) {
+            job.inputMeta = await probe.probe(job.inputPath);
+            await readKeptEnds(getFfmpegPath(), job);
+        }
         return { ok: true, errors: [], args: buildArgs(job, { outputPath, progress: false }) };
     } catch (err) {
         return { ok: false, errors: [err.message], args: [] };

@@ -86,7 +86,9 @@ function createJoinJob(spec = {}) {
         mode: null,
 
         join: {
-            strategy: spec.strategy === "demuxer" ? "demuxer" : "filter",
+            // Copying can't cut on every frame, so only whole clips are copied.
+            strategy: spec.strategy === "demuxer" && !clips.some(c => c.trim.start != null || c.trim.end != null)
+                ? "demuxer" : "filter",
             clips,
             output: {
                 ext: targetExt,

@@ -176,7 +176,30 @@ test("args: trim seeks on the input and bounds with a duration", () => {
     assert.equal(valueOf(args, "-ss"), "5");
     assert.equal(valueOf(args, "-t"), "7.5", "duration counts from the seek point");
     assert.ok(args.indexOf("-ss") < args.indexOf("-i"), "-ss must precede -i for a fast seek");
-    assert.ok(args.indexOf("-t") > args.indexOf("-i"), "-t must follow -i");
+    // After -i, ffmpeg compares the limit with times already rounded to the
+    // output's frame rate, and the last frame can be one out.
+    assert.ok(args.indexOf("-t") < args.indexOf("-i"), "-t must precede -i");
+    assert.equal(valueOf(args, "-vf"), "trim=end=7.5", "and the picture ends on the exact frame");
+});
+
+test("args: a copied trim is limited on the way out, with no filter", () => {
+    const job = createJob({ inputPath: "in.mp4", targetExt: "mp4", trim: { start: 5, end: 12.5 }, video: { mode: STREAM_MODE.COPY } });
+    const args = buildArgs(job, { outputPath: "out.mp4" });
+    assert.ok(args.indexOf("-t") > args.indexOf("-i"));
+    assert.ok(!args.includes("-vf"), "a filter can't be used on a copied stream");
+});
+
+test("args: trimming sound asks nothing of a picture", () => {
+    for (const inputPath of ["in.wav", "in.mp4"]) {
+        const args = buildArgs(createJob({ inputPath, targetExt: "mp3", trim: { start: 1, end: 3 } }), { outputPath: "out.mp3" });
+        assert.equal(valueOf(args, "-t"), "2");
+        assert.ok(!args.includes("-vf"), inputPath);
+    }
+});
+
+test("args: a trimmed GIF is cut before its palette is made", () => {
+    const args = buildArgs(createJob({ inputPath: "in.mp4", targetExt: "gif", trim: { start: 1, end: 3 } }), { outputPath: "out.gif" });
+    assert.match(valueOf(args, "-filter_complex"), /^\[0:v\] trim=end=2,.*split/);
 });
 
 test("args: audio extraction drops video entirely", () => {
@@ -793,7 +816,7 @@ test("probe: a picture stream it cannot measure is reported as unreadable", () =
     }, "anim.webp");
 
     assert.equal(result.ok, false);
-    assert.match(result.error, /cannot read this file/i);
+    assert.match(result.error, /can't read this file/i);
     assert.match(result.error, /animated webp/i);
 });
 
@@ -909,7 +932,7 @@ test("join: the playlist quotes paths the way ffmpeg reads them", () => {
     const list = buildConcatList([
         { inputPath: String.raw`C:\My Videos\clip one.mp4` },
         { inputPath: String.raw`C:\it's here\two.mp4` },
-        { inputPath: String.raw`C:\three.mp4`, trim: { start: 5, end: 12 } },
+        { inputPath: String.raw`C:\three.mp4` },
     ]);
     const lines = list.trim().split("\n");
 
@@ -919,11 +942,17 @@ test("join: the playlist quotes paths the way ffmpeg reads them", () => {
     // apostrophe, reopen. A raw apostrophe would end the path early.
     assert.equal(lines[1], String.raw`file 'C:\it'\''s here\two.mp4'`);
     assert.equal(lines[2], String.raw`file 'C:\three.mp4'`);
-    assert.equal(lines[3], "inpoint 5");
-    assert.equal(lines[4], "outpoint 12");
-    // An untrimmed clip carries no points, or every clip would start at 0.
-    assert.ok(!lines[0].includes("inpoint"));
+    assert.equal(lines.length, 3);
     assert.ok(list.endsWith("\n"), "the demuxer wants a trailing newline");
+});
+
+test("join: a trimmed clip is never copied, whatever was asked", () => {
+    const strategyFor = (trim) => createJoinJob({
+        clips: [{ inputPath: "a.mp4", trim }, { inputPath: "b.mp4" }], targetExt: "mp4", strategy: "demuxer",
+    }).join.strategy;
+    assert.equal(strategyFor({ start: null, end: null }), "demuxer");
+    assert.equal(strategyFor({ start: 2, end: null }), "filter", "a copy can only cut on a keyframe");
+    assert.equal(strategyFor({ start: null, end: 4 }), "filter");
 });
 
 test("join: a job is shaped so the ordinary output and conflict path still work", () => {

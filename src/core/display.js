@@ -31,7 +31,8 @@
     };
 
     /**
-     * Seconds to a clock that keeps any fraction: 1:05, 1:05.04, 1:02:03.5.
+     * Seconds to a clock that keeps any fraction: 1:05, 1:05.40, 1:02:03.037.
+     * A fraction has at least two places, so times line up as they change.
      * formatDuration rounds to the second, which is right for a card and wrong
      * for a trim point someone placed a frame at a time.
      */
@@ -41,7 +42,7 @@
         const whole = Math.floor(ms / 1000);
         const fraction = ms % 1000;
         const clock = formatDuration(whole);
-        return fraction === 0 ? clock : `${clock}.${String(fraction).padStart(3, "0").replace(/0+$/, "")}`;
+        return fraction === 0 ? clock : `${clock}.${String(fraction).padStart(3, "0").replace(/0$/, "")}`;
     }
 
     /**
@@ -78,8 +79,12 @@
     function trimStep(meta, fine) {
         if (!fine) return 1;
         const moving = meta && meta.hasVideo && !meta.isStill && meta.video;
-        const fps = moving ? meta.video.fps : null;
-        return fps > 0 ? 1 / fps : 0.1;
+        if (!moving) return 0.1;
+        // The exact rate where it's known: 29.97 is really 30000/1001, and an
+        // hour in, the difference is enough to land on the next frame.
+        const exact = meta.video.fpsExact;
+        if (exact && exact.num > 0) return exact.den / exact.num;
+        return meta.video.fps > 0 ? 1 / meta.video.fps : 0.1;
     }
 
     /**
@@ -444,9 +449,9 @@
        codec either side of it, "skip existing" does not. "ask" has no entry: it
        is the default and never reaches here. */
     const CONFLICT_LABELS = {
-        overwrite: "overwrite",
-        unique: "save as new",
-        skip: "skip existing",
+        overwrite: "Overwrite",
+        unique: "Save as New",
+        skip: "Skip Existing",
     };
 
     /** Whether a target can stream-copy, i.e. remux without re-encoding. */
@@ -512,12 +517,12 @@
         return Math.max(1, Math.round(span * fps));
     }
 
-    /** "about 18,000 images" / "1 image", or null when nothing is worth saying. */
+    /** For a card: "About 18,000 Images" / "1 Image", or null when nothing is worth saying. */
     function describeOutput(mode, trim, inputMeta) {
         const frames = estimateFrames(mode, trim, inputMeta);
         if (frames === null) return null;
-        if (frames === 1) return "1 image";
-        return `about ${countOf(frames, "image")}`;
+        if (frames === 1) return "1 Image";
+        return `About ${countOf(frames, "Image")}`;
     }
 
     /** The image quality knob for a target, or null. */
@@ -537,13 +542,13 @@
 
         if (settings.video) {
             const v = settings.video;
-            if (v.mode === "copy") parts.push("copy video");
-            else if (v.mode === "drop") parts.push("no video");
+            if (v.mode === "copy") parts.push("Copy Video");
+            else if (v.mode === "drop") parts.push("No Video");
             else {
                 if (v.codec) parts.push(CODEC_LABELS[v.codec] || v.codec);
                 if (v.crf != null) parts.push(`CRF ${v.crf}`);
                 else if (v.bitrate) parts.push(`${v.bitrate}k`);
-                if (v.preset) parts.push(v.preset);
+                if (v.preset) parts.push(v.preset[0].toUpperCase() + v.preset.slice(1));
             }
             if (v.width || v.height) parts.push(`${v.width || "auto"}×${v.height || "auto"}`);
             if (v.fps) parts.push(`${v.fps} fps`);
@@ -551,28 +556,28 @@
 
         if (settings.audio) {
             const a = settings.audio;
-            if (a.mode === "copy") parts.push("copy audio");
-            else if (a.mode === "drop") parts.push("no audio");
+            if (a.mode === "copy") parts.push("Copy Audio");
+            else if (a.mode === "drop") parts.push("No Audio");
             else {
                 if (a.codec) parts.push(CODEC_LABELS[a.codec] || a.codec);
                 if (a.bitrate) parts.push(`${a.bitrate}k`);
-                if (a.channels) parts.push(a.channels === 1 ? "mono" : `${a.channels}ch`);
+                if (a.channels) parts.push(a.channels === 1 ? "Mono" : `${a.channels}ch`);
             }
         }
 
         if (settings.image && settings.image.quality != null) {
-            parts.push(`q${settings.image.quality}`);
+            parts.push(`Q${settings.image.quality}`);
         }
 
         const trim = settings.trim;
         if (trim && (trim.start != null || trim.end != null)) {
-            parts.push(`trim ${formatDuration(trim.start || 0) || "0:00"}–${formatDuration(trim.end) || "end"}`);
+            parts.push(`Trim ${formatTimecode(trim.start || 0)}–${formatTimecode(trim.end) || "End"}`);
         }
 
         if (settings.output) {
             const o = settings.output;
-            if (o.routing && o.routing !== "alongside") parts.push(o.routing === "mirror" ? "mirrored" : "custom folder");
-            if (o.nameTemplate && o.nameTemplate !== "{name}") parts.push("renamed");
+            if (o.routing && o.routing !== "alongside") parts.push(o.routing === "mirror" ? "Mirrored" : "Custom Folder");
+            if (o.nameTemplate && o.nameTemplate !== "{name}") parts.push("Renamed");
             // "ask" is the default and stays silent, the same way "alongside"
             // and "{name}" do above. Without this a card whose only change was
             // the conflict policy showed no summary line at all, so a setting
@@ -822,14 +827,23 @@
      * showing this is that "instant and lossless" and "re-encodes everything"
      * are wildly different things to press the same button for.
      */
-    function describeJoinPlan(comparison, { targetExt = null, metas = [] } = {}) {
+    function describeJoinPlan(comparison, { targetExt = null, metas = [], trimmed = false } = {}) {
         if (comparison.blocked) {
             return { strategy: "blocked", headline: JOIN_BLOCKED[comparison.blocked], reasons: [] };
+        }
+        if (comparison.compatible && trimmed) {
+            // A copy can only cut where the file has a keyframe, so the clip
+            // would not start or end on the frame it was trimmed to.
+            return {
+                strategy: "filter",
+                headline: "A clip is trimmed, so these will be re-encoded to cut on the exact frame. It takes longer and the result is not identical to the sources.",
+                reasons: [],
+            };
         }
         if (comparison.compatible && (targetExt === null || joinCopiesInto(metas, targetExt))) {
             return {
                 strategy: "demuxer",
-                headline: "These match, so they will be joined without re-encoding — quick, and no quality is lost.",
+                headline: "These match, so they'll be joined without re-encoding. No quality is lost.",
                 reasons: [],
             };
         }
