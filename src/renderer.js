@@ -816,8 +816,9 @@ const ENCODER_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast",
 // fraction when someone deliberately asked for one.
 
 // `placed` is whether the start was put where it is, and `middle` whether it is
-// a single frame's own default: the middle, until it's moved.
-const trimState = { duration: 0, start: 0, end: 0, pendingEnd: null, available: false, placed: false, middle: false };
+// a single frame's own default: the middle, until it's moved. `rangeEnd` is
+// where the end was put, kept while Single Frame has none; null for the file's own.
+const trimState = { duration: 0, start: 0, end: 0, rangeEnd: null, available: false, placed: false, middle: false };
 
 // What is wrong with each typed box, if anything. Held apart from trimState:
 // a bad entry is never applied, so the slider keeps describing the last good
@@ -1023,10 +1024,8 @@ function renderFramesChoice(sections) {
         button.setAttribute("aria-pressed", String(active));
     }
 
-    // One handle for one frame: the second would have nothing to mean. Nor may
-    // it linger where it was left, or the one handle there is could not be
-    // dragged past a point that is no longer on screen.
-    if (single && trimState.available) trimState.end = trimState.duration;
+    // One handle for one frame: the second would have nothing to mean. Where it
+    // was left is no limit on the one there is (setupTrim()).
     $("jm-trim-thumb-end").classList.toggle("d-none", single);
     $("jm-trim-slider").classList.toggle("single", single);
     $("jm-trim-end-field").classList.toggle("d-none", single);
@@ -1129,10 +1128,6 @@ function setupTrim() {
     if (!trimState.available) return;
 
     trimState.start = Math.min(trimState.start ?? 0, duration);
-    trimState.end = trimState.pendingEnd != null
-        ? Math.min(trimState.pendingEnd, duration)
-        : duration;
-    trimState.pendingEnd = null;
     // One frame starts from the middle, which is what the conversion takes when
     // no position is asked for: the first is a fade-in or a black slate often enough.
     if (isSingleFrame()) {
@@ -1142,6 +1137,9 @@ function setupTrim() {
         trimState.middle = false;
         trimState.start = 0;
     }
+    // The single frame can have been moved past it, which leaves no range.
+    if (!isSingleFrame() && trimState.start >= trimState.rangeEnd) trimState.rangeEnd = null;
+    trimState.end = isSingleFrame() ? duration : Math.min(trimState.rangeEnd ?? duration, duration);
     renderTrim();
 }
 
@@ -1227,6 +1225,7 @@ function commitTrimEntry(which) {
 /** Put one end of the trim exactly there, and show it everywhere. */
 function setTrimPoint(which, seconds) {
     trimState[which] = seconds;
+    if (which === "end") trimState.rangeEnd = seconds;
     if (which === "start") Object.assign(trimState, { placed: true, middle: false });
     renderTrim();
     requestFramePreviews();
@@ -1355,7 +1354,7 @@ function loadSettingsIntoForm(settings) {
     $("jm-achannels").value = a.channels ?? "";
 
     Object.assign(trimState, { start: t.start ?? 0, placed: t.start != null, middle: false });
-    trimState.pendingEnd = t.end ?? null;
+    trimState.rangeEnd = t.end ?? null;
 
     // Codec and quality selects depend on the target, so they are populated by
     // syncModalControls; stash the wanted values for it to apply.

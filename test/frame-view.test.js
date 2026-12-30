@@ -98,6 +98,50 @@ test("single frame: untouched it has no position, so each file's own middle is t
     assert.equal(readTrim().start, null, "a span from 0:00 starts where the file does");
 });
 
+test("the range's end is kept through Single Frame, and through any other choice in the dialog", () => {
+    const trimState = { duration: 0, start: 0, end: 0, rangeEnd: null, available: false, placed: false, middle: false };
+    let single = false, duration = 10;
+    const none = () => {}, box = { classList: { toggle: none } };
+    const { setupTrim, setTrimPoint, readTrim } = fromRenderer(["setupTrim", "setTrimPoint", "readTrim"], {
+        trimState, isSingleFrame: () => single, trimScopeDuration: () => duration, trimSample: () => ({ meta: { duration } }), $: () => box,
+        setTrimEntryError: none, renderTrim: none, requestFramePreviews: none, schedulePreview: none,
+    });
+    const span = () => { const { start, end } = readTrim(); return [start, end]; };
+    setupTrim();
+    assert.deepEqual(span(), [null, null], "the whole file");
+
+    setTrimPoint("start", 2);
+    setTrimPoint("end", 6);
+    setupTrim();   // another codec, or another format
+    assert.deepEqual(span(), [2, 6]);
+
+    single = true;
+    setupTrim();
+    assert.deepEqual([trimState.end, ...span()], [10, 2, null], "one frame can go anywhere in the file");
+    single = false;
+    setupTrim();
+    assert.deepEqual(span(), [2, 6]);
+
+    // Moved within the range, the frame is its new start. Moved past the end, there's no range left.
+    single = true;
+    setupTrim();
+    setTrimPoint("start", 4);
+    single = false;
+    setupTrim();
+    assert.deepEqual(span(), [4, 6]);
+    single = true;
+    setupTrim();
+    setTrimPoint("start", 8);
+    single = false;
+    setupTrim();
+    assert.deepEqual(span(), [8, null]);
+
+    setTrimPoint("end", 9);
+    duration = 7;
+    setupTrim();
+    assert.equal(trimState.end, 7, "never past the file's own");
+});
+
 test("bulk edit: the trim shows the longest file, which its slider runs the length of", () => {
     const jobs = [{ id: "a", meta: { ok: true, duration: 10 } }, { id: "b", meta: { ok: true, duration: 60 } }, { id: "c", meta: { ok: true, duration: 90 } }];
     const { trimSample } = fromRenderer(["trimSample"], { jobs, modalScope: ["a", "b"], trimState: { duration: 60 }, modalSample: () => jobs[0] });
