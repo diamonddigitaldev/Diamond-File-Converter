@@ -511,10 +511,18 @@ function unevenlyTimed(video) {
 
 /**
  * Would this conversion leave frames out, if ffmpeg chose its rate? It also does
- * where a source states less than it runs at, which a trim's frames show.
+ * where a source states less than it runs at, which its frames show.
  */
 function losesFrames(job) {
-    return (unevenlyTimed(job.inputMeta?.video) || job.trim?.kept?.quick > 0) && ratesItself(job);
+    return (unevenlyTimed(job.inputMeta?.video) || quickRate(job) > 0) && ratesItself(job);
+}
+
+/**
+ * The rate the source's frames were found to come at, where that's faster than it
+ * states: around the end of a trim, or across a whole file (frames.js). 0 if not.
+ */
+function quickRate(job) {
+    return job.trim?.kept?.quick ?? job.inputMeta?.video?.quick ?? 0;
 }
 
 /** Does this conversion write a moving picture at no rate in particular? */
@@ -542,9 +550,9 @@ function steadyRate(job) {
     if (!ratesItself(job) || keepsTimes(job)) return null;
     if (losesFrames(job)) {
         if (target.kind === formats.KIND.IMAGE) return STEADY_IMAGE_FPS;
-        // Its pace was read at the trim's end alone, where a short burst can
-        // pass for it: only a source that states over 60 goes by it.
-        return job.inputMeta?.video?.tickRate > STEADY_FPS ? Math.max(STEADY_FPS, job.trim?.kept?.quick ?? 0) : STEADY_FPS;
+        // Its pace was read in places, where a short burst can pass for it:
+        // only a source that states over 60 goes by it.
+        return job.inputMeta?.video?.tickRate > STEADY_FPS ? Math.max(STEADY_FPS, quickRate(job)) : STEADY_FPS;
     }
     const { fps, tickRate } = job.inputMeta?.video ?? {};
     if (Math.max(fps || 0, tickRate || 0) > most) return most;
@@ -577,9 +585,18 @@ function picksFrame(job) {
         && job.inputMeta.hasVideo !== false && !job.inputMeta.isStill;
 }
 
+/**
+ * Does this conversion write a whole moving picture at the rate it states, which
+ * has to be checked against its frames? One timed unevenly needs no check.
+ */
+function checksRate(job) {
+    const { video, hasVideo, isStill } = job.inputMeta ?? {};
+    return ratesItself(job) && !trimsPicture(job) && hasVideo !== false && !isStill && video?.tickRate > 0 && !unevenlyTimed(video);
+}
+
 /** Does it take reading the source's frames first (frames.js, readKeptEnds())? */
 function readsFrames(job) {
-    return trimsPicture(job) || picksFrame(job);
+    return trimsPicture(job) || picksFrame(job) || checksRate(job);
 }
 
 /** Does it also put that picture on another frame rate? */
@@ -778,6 +795,7 @@ function buildFrameCountArgs(inputPath) {
 module.exports = {
     trimsPicture,
     picksFrame,
+    checksRate,
     readsFrames,
     frameTime,
     readInput,
