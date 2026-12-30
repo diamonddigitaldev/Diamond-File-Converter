@@ -517,8 +517,9 @@ test("runner: a conversion ffmpeg can't time says so from the start, and others 
         for (const [video, expected] of [[{ fps: 27, tickRate: 240 }, [null, null, 100, 100]], [{ fps: 25, tickRate: 25 }, [0, 100, 100]]]) {
             const runner = new JobRunner({
                 ffmpegPath: "ffmpeg",
-                spawn: () => {
+                spawn: (_command, args) => {
                     const child = fakeChild();
+                    fs.writeFileSync(args.at(-1), "converted");
                     child.stdout = Object.assign(new EventEmitter(), { setEncoding() {} });
                     setImmediate(() => {
                         // What ffmpeg reports once this encoder hands everything over.

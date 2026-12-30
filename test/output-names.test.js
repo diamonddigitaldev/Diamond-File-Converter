@@ -231,7 +231,7 @@ test("names: Overwrite, once asked, waits for the file it replaces to be finishe
     await settle();
     h.children.get("clip.avi").succeed();
     await settle();
-    assert.equal(h.read("clip.mp4"), "part of clip.mov", "still being written");
+    assert.deepEqual([h.read("clip.mp4"), h.read("clip.dfc-partial.mp4")], [null, "part of clip.mov"], "still being written");
     assert.equal(h.results["clip.avi"], undefined);
     h.children.get("clip.mov").succeed();
     await settle();
@@ -473,7 +473,10 @@ test("names: an ffmpeg that fails and then closes leaves the file that took its 
     failed.end(-1);
     await settle();
     assert.equal(h.results["clip.mov"].status, STATUS.ERROR);
-    assert.equal(h.read("clip.mp4"), "part of clip.avi");
+    assert.equal(h.read("clip.dfc-partial.mp4"), "part of clip.avi");
+    h.children.get("clip.avi").succeed();
+    await settle();
+    assert.equal(h.read("clip.mp4"), "all of clip.avi");
 });
 
 test("names: two sets of frames with the same name go into folders of their own", async (t) => {

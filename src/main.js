@@ -475,6 +475,9 @@ kit.ready.then(() => {
     createWindow();
 });
 
-app.on("will-quit", () => {
-    if (runner) runner.cancelAll();
+// Held until each FFmpeg has stopped and its unfinished file is gone.
+app.on("will-quit", (event) => {
+    if (!runner || runner.activeCount === 0) return;
+    event.preventDefault();
+    if (!runner.closing) runner.shutDown().then(() => app.quit());
 });

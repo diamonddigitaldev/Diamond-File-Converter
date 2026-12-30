@@ -18,6 +18,14 @@ const { STATUS } = require("./job");
 const { buildArgs, buildJoinArgs, buildConcatList } = require("./ffmpeg-args");
 const paths = require("./paths");
 
+// How long a finished file is retried for while something else has it, or the
+// file it replaces, open: a virus scanner often looks at a new file at once.
+const SAVE_FOR_MS = 2000;
+const SAVE_AGAIN_MS = 100;
+const IN_USE = new Set(["EPERM", "EACCES", "EBUSY", "ENOTEMPTY"]);
+
+const SHUT_DOWN_MS = 3000;
+
 function defaultConcurrency() {
     const cpus = os.cpus()?.length ?? 2;
     return Math.max(1, Math.min(4, Math.floor(cpus / 2)));
@@ -59,6 +67,7 @@ class JobRunner extends EventEmitter {
         this.running = false;
         this.paused = false;
         this._cancelledAll = false;
+        this.closing = false;         // shutDown() was called, and nothing starts again
     }
 
     setConcurrency(n) {
@@ -86,7 +95,7 @@ class JobRunner extends EventEmitter {
         if (this.running) return;
         this.running = true;
         this.paused = false;
-        this._cancelledAll = false;
+        this._cancelledAll = this.closing;
         this._pump();
     }
 
@@ -147,6 +156,34 @@ class JobRunner extends EventEmitter {
         // it as cancelled without spawning, so the batch still ends — just not
         // until the dialog is dealt with.
         if (this.active.size === 0 && this.reserved.size === 0) this._checkIdle();
+    }
+
+    /**
+     * Stop everything for good, as the app is quitting. Resolves once each
+     * ffmpeg has gone and what it was writing with it, or after `timeout` ms
+     * whether they have or not: quitting must never hang.
+     */
+    shutDown(timeout = SHUT_DOWN_MS) {
+        this.closing = true;
+        return new Promise((resolve) => {
+            const settled = () => {
+                if (this.active.size > 0) return;
+                clearTimeout(timer);
+                this.off("status", settled);
+                resolve();
+            };
+            const timer = setTimeout(() => {
+                for (const { tempDir, writePath } of this.active.values()) {
+                    this._cleanupTemp(tempDir);
+                    this._cleanupPartial(writePath);
+                }
+                this.active.clear();
+                settled();
+            }, timeout);
+            this.on("status", settled);
+            this.cancelAll();
+            settled();
+        });
     }
 
     get pending() { return this.queue.length; }
@@ -244,19 +281,18 @@ class JobRunner extends EventEmitter {
             }
         }
 
-        const { outputPath, isDirectory } = resolved;
+        const { isDirectory } = resolved;
+        let { outputPath } = resolved;
 
-        // Replacing something that is already there — another file, or the
-        // input itself — goes through a staging path beside it, swapped in only
-        // once ffmpeg succeeds. Writing straight onto it meant a failed run's
-        // partial-output cleanup deleted the file being replaced, and ffmpeg
-        // always fails onto its own input ("cannot edit existing files
-        // in-place"), so Replace on a same-format card deleted the original.
-        const writePath = this._isTaken(outputPath)
-            ? paths.getStagingPath(outputPath, isDirectory, (p) => this._isTaken(p))
-            : outputPath;
+        // Everything is written to a staging path beside where it belongs, and
+        // put there only once ffmpeg succeeds. So a file that was cut short, by
+        // a crash or a power cut too, never has a finished one's name, and one
+        // being replaced stays until its replacement is whole. That can be the
+        // input itself, which ffmpeg can't write onto.
+        const replaces = this._isTaken(outputPath);
+        const writePath = paths.getStagingPath(outputPath, isDirectory, (p) => this._isTaken(p));
         this._claim(job.id, outputPath);
-        if (writePath !== outputPath) this._claim(job.id, writePath);
+        this._claim(job.id, writePath);
 
         try {
             paths.ensureParentDir(writePath, isDirectory);
@@ -328,31 +364,41 @@ class JobRunner extends EventEmitter {
             if (this.active.get(job.id) !== entry) return;
             this.active.delete(job.id);
             this._cleanupTemp(entry.tempDir);
-            this._cleanupPartial(writePath, isDirectory);
+            this._cleanupPartial(writePath);
             this._finish(job, { status: STATUS.ERROR, error: `Could not start ffmpeg: ${err.message}` });
             this._pump();
         });
 
+        let giveUpAt = null, again = null;
         const complete = (code) => {
+            clearTimeout(again);
             this.active.delete(job.id);
 
             if (entry.cancelled || this._cancelledAll) {
-                this._cleanupPartial(writePath, isDirectory);
+                this._cleanupPartial(writePath);
                 this._finish(job, { status: STATUS.CANCELLED });
             } else if (code === 0 && /Output file is empty, nothing was encoded/.test(entry.stderr)) {
                 // ffmpeg calls this a success, and can leave a file nothing opens.
-                this._cleanupPartial(writePath, isDirectory);
+                this._cleanupPartial(writePath);
                 this._finish(job, { status: STATUS.ERROR, error: "Nothing was converted. Try a longer trim." });
             } else if (code === 0) {
-                if (writePath !== outputPath) {
-                    try {
-                        swapIn(writePath, outputPath, isDirectory);
-                    } catch (err) {
-                        this._cleanupPartial(writePath, isDirectory);
-                        this._finish(job, { status: STATUS.ERROR, error: `Could not replace the existing file: ${err.message}` });
-                        this._pump();
+                try {
+                    // Something else took the name while this was converting.
+                    if (!replaces && fs.existsSync(outputPath)) ({ outputPath } = this._withFreeName({ outputPath, isDirectory }));
+                    swapIn(writePath, outputPath, isDirectory);
+                } catch (err) {
+                    giveUpAt ??= performance.now() + SAVE_FOR_MS;
+                    if (IN_USE.has(err.code) && performance.now() < giveUpAt) {
+                        // Still this job's, and still cancellable, until it's saved.
+                        entry.complete = () => complete(code);
+                        this.active.set(job.id, entry);
+                        again = setTimeout(entry.complete, SAVE_AGAIN_MS);
                         return;
                     }
+                    this._cleanupPartial(writePath);
+                    this._finish(job, { status: STATUS.ERROR, error: `${replaces ? "Could not replace the existing file" : "Couldn't save the file"}: ${err.message}` });
+                    this._pump();
+                    return;
                 }
                 this.emit("progress", { jobId: job.id, percent: 100 });
                 this._finish(job, {
@@ -362,7 +408,7 @@ class JobRunner extends EventEmitter {
                     fileCount: isDirectory ? countFiles(outputPath) : 1,
                 });
             } else {
-                this._cleanupPartial(writePath, isDirectory);
+                this._cleanupPartial(writePath);
                 this._finish(job, {
                     status: STATUS.ERROR,
                     error: lastMeaningfulLine(entry.stderr) || `ffmpeg exited with code ${code}.`,
@@ -460,11 +506,10 @@ class JobRunner extends EventEmitter {
         }
     }
 
-    _cleanupPartial(outputPath, isDirectory) {
+    /** Remove what a job was writing: always its staging path, never the name it was for. */
+    _cleanupPartial(writePath) {
         try {
-            if (!fs.existsSync(outputPath)) return;
-            if (isDirectory) fs.rmSync(outputPath, { recursive: true, force: true });
-            else fs.unlinkSync(outputPath);
+            fs.rmSync(writePath, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
         } catch (_) {
             // A partial file we cannot remove is not worth failing the job over.
         }
@@ -576,14 +621,29 @@ function durationOf(job) {
 
 /**
  * Put a finished staged output where it belongs. A file renames over the old
- * one in a single step; a frame folder can't, so the old folder goes first.
- * A staged output that never appeared is an error, not a quiet success: the
+ * one in a single step; a frame folder can't, so the old folder is moved aside,
+ * and back again if the new one can't take its place. A staged output that never appeared is an error, not a quiet success: the
  * file it was meant to replace is still there, and the card must not say Done.
  */
 function swapIn(stagedPath, outputPath, isDirectory) {
     if (!fs.existsSync(stagedPath)) throw new Error("ffmpeg finished without writing anything.");
-    if (isDirectory) fs.rmSync(outputPath, { recursive: true, force: true });
-    fs.renameSync(stagedPath, outputPath);
+    if (!isDirectory || !fs.existsSync(outputPath)) {
+        fs.renameSync(stagedPath, outputPath);
+        return;
+    }
+    const aside = paths.getUniqueDirPath(`${outputPath}.dfc-old`);
+    fs.renameSync(outputPath, aside);
+    try {
+        fs.renameSync(stagedPath, outputPath);
+    } catch (err) {
+        fs.renameSync(aside, outputPath);
+        throw err;
+    }
+    try {
+        fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    } catch (_) {
+        // The new folder is in place, which is what was asked for.
+    }
 }
 
 function countFiles(dirPath) {
