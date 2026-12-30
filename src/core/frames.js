@@ -15,7 +15,7 @@
 
 const { spawn } = require("child_process");
 
-const { trimsPicture, picksFrame, frameTime, readInput, readsFromZero, FROM_ZERO } = require("./ffmpeg-args");
+const { trimsPicture, picksFrame, checksRate, frameTime, readInput, readsFromZero, FROM_ZERO } = require("./ffmpeg-args");
 
 // How far to look for frames when none are where the frame rate says, each a
 // multiple of the last: a screen recording can hold one frame for a minute.
@@ -23,6 +23,12 @@ const WIDEN = 6;
 const MAX_TRIES = 6;
 const DEFAULT_STEP = 0.04;
 const MAX_RATE = 240;
+// A whole file's rate is checked in this many places, over this many seconds of
+// each, or more where that's few frames.
+const PLACES = 6;
+const PLACE_FOR = 2;
+const PLACE_FRAMES = 60;
+const PLACE_MOST = 30;
 const HELD_FOR = 0.1;       // seconds a picture must stay up after a start, to be the first
 const TIMEOUT_MS = 20000;   // for everything one request decodes
 const CONVERT_TIMEOUT_MS = 60000;   // the same for a conversion, which goes wrong without it
@@ -49,16 +55,16 @@ function buildWindowArgs({ inputPath, from = 0, to = null, limit = null, width, 
     return args;
 }
 
-/** What showinfo said: the stream's clock, the file's start, and each frame's tick. */
+/** What showinfo said: the stream's clock, the rate ffmpeg takes it for, the file's start, and each frame's tick. */
 function parseWindowLog(log) {
-    const clock = /\[Parsed_showinfo[^\]]*\] config in time_base: (\d+)\/(\d+)/.exec(log);
+    const clock = /\[Parsed_showinfo[^\]]*\] config in time_base: (\d+)\/(\d+)(?:, frame_rate: (\d+)\/(\d+))?/.exec(log);
     if (!clock) return null;
     // Kept as microseconds: it is what ffmpeg adds to a seek.
     const start = /^\s+Duration: .*?, start: (-?\d+)\.(\d{6})/m.exec(log);
     const startMicros = start ? Number(`${start[1]}${start[2]}`) : 0;
     const lines = [...log.matchAll(/^\[Parsed_showinfo[^\]]*\] n: *\d+ pts: *(-?\d+|NOPTS)(?:.*? duration: *(\d+))?/gm)];
     return {
-        clock: { num: Number(clock[1]), den: Number(clock[2]) }, startMicros,
+        clock: { num: Number(clock[1]), den: Number(clock[2]) }, rate: clock[3] / clock[4] || null, startMicros,
         ticks: lines.map(m => Number(m[1])), lengths: lines.map(m => Number(m[2]) || 0),
     };
 }
@@ -76,18 +82,18 @@ function splitJpegs(buffer) {
     return out;
 }
 
-/** Run one window. Null when ffmpeg failed or ran past `deadline`. */
-function decodeWindow(ffmpegPath, request, deadline) {
+/** Run one window. Null when ffmpeg failed, ran past `deadline` or was `stopped`. */
+function decodeWindow(ffmpegPath, request, deadline, stopped = () => false) {
     return new Promise((resolve) => {
         const child = spawn(ffmpegPath, buildWindowArgs(request), { windowsHide: true });
         const pictures = [], log = [];
         // A pathological source must not leave an ffmpeg running behind a
         // dialog the user has already closed.
-        const timer = setTimeout(() => child.kill(), Math.max(0, deadline - Date.now()));
+        const watch = setInterval(() => { if (stopped() || Date.now() > deadline) child.kill(); }, 100);
         child.stdout.on("data", (chunk) => pictures.push(chunk));
         child.stderr.on("data", (chunk) => log.push(chunk));
         const finish = (value) => {
-            clearTimeout(timer);
+            clearInterval(watch);
             resolve(value);
         };
         child.on("error", () => finish(null));
@@ -123,18 +129,86 @@ function keeper({ clock, startMicros }, start, end, held = false) {
 const secondsOf = (tick, { clock, startMicros }) => (tick * clock.num) / clock.den - startMicros / 1e6;
 
 /**
- * How long three frames in a row usually take, as { n, span, margin }, or as
- * many as there are. Three, as a file may keep times to the millisecond, and
- * usually, as a phone's or a camera's can each be a few out. Where too few are
- * left to say what's usual, it's the longest, with a wider margin. Null for a
- * single frame.
+ * How long four frames in a row usually take, as { n, span, margin }, or as many
+ * as there are, from when each comes. Four, as a file may keep times to the
+ * millisecond and film is often held for two and three ticks in turn; usually, as
+ * a phone's or a camera's can each be a few out. Where too few are left to say
+ * what's usual, it's the longest, with a wider margin. Null for a single frame.
  */
-function paceOf(frames, read) {
-    const n = Math.min(3, frames.length - 1);
-    if (n < 1 || !read.clock) return null;
-    const spans = frames.slice(n).map((f, i) => ((f.tick - frames[i].tick) * read.clock.num) / read.clock.den);
-    spans.sort((a, b) => a - b);
+function paceOf(times) {
+    const n = Math.min(4, times.length - 1);
+    if (n < 1) return null;
+    const spans = times.slice(n).map((time, i) => time - times[i]).sort((a, b) => a - b);
     return spans.length < 3 ? { n, span: spans.at(-1), margin: 0.9 } : { n, span: spans[Math.floor((spans.length - 1) / 2)], margin: 0.97 };
+}
+
+/** The rate that pace is, where it's over `rate`; otherwise 0. */
+const paceOver = (rate, { n, span, margin }) => ((n / (span + 0.001)) * margin > rate ? n / span : 0);
+
+/** When each of a stretch's frames comes, in seconds from where it starts, read without decoding any. Null when ffmpeg failed. */
+function frameTimes(ffmpegPath, { inputPath, from, length }, stopped, deadline) {
+    return new Promise((resolve) => {
+        const args = ["-v", "error", "-nostdin", ...readInput(inputPath, from, length), "-map", "0:v:0", "-c", "copy", "-f", "framecrc", "-"];
+        const child = spawn(ffmpegPath, args, { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+        // A file that's slow to seek in can take a while, and may be cancelled.
+        const watch = setInterval(() => { if (stopped() || Date.now() > deadline) child.kill(); }, 100);
+        const out = [];
+        child.stdout.on("data", (chunk) => out.push(chunk));
+        const finish = (value) => {
+            clearInterval(watch);
+            resolve(value);
+        };
+        child.on("error", () => finish(null));
+        child.on("close", (code) => {
+            const text = Buffer.concat(out).toString("latin1");
+            const clock = /^#tb 0: (\d+)\/(\d+)/m.exec(text);
+            if (code !== 0 || !clock) return finish(null);
+            // Stream, when it's decoded, when it's shown. Copying starts at the key
+            // frame before `from`, which puts what comes first below zero.
+            const times = [...text.matchAll(/^0, *-?\d+, *(\d+),/gm)].map(m => (Number(m[1]) * clock[1]) / clock[2]).sort((a, b) => a - b);
+            // A VP8 can hold frames that are never shown, a millisecond after the one before.
+            finish(times.filter((time, i) => i === 0 || time - times[i - 1] > 0.002));
+        });
+    });
+}
+
+/**
+ * How fast frames at these times come, where that's over `rate`; otherwise 0. A
+ * few in a row show it between pauses. Many show a smaller difference, as any
+ * one frame can be a few milliseconds out and a right file a hair fast.
+ */
+function quickerThan(rate, times) {
+    const pace = paceOf(times);
+    if (!pace) return 0;
+    const n = Math.max(24, Math.ceil(0.8 * rate));
+    const spans = times.slice(n).map((time, i) => time - times[i]).sort((a, b) => a - b);
+    const span = spans[Math.floor((spans.length - 1) / 2)];
+    return Math.max(paceOver(rate, pace), (n / (span + 0.006)) * 0.995 > rate ? n / span : 0);
+}
+
+/** The rate ffmpeg would write a source at. An H.264's own header can state half of `tickRate`, and it goes by that where the average is well off. */
+const writtenRate = (tickRate, guessed) => (tickRate <= 210 && guessed > 0 ? Math.min(tickRate, guessed) : tickRate);
+
+/**
+ * The rate a whole file's frames come at, where that's faster than it states.
+ * Null when it isn't, or can't be told. Read in a few places, as reading all of
+ * a long file would take a while.
+ */
+async function quickerThanStated(ffmpegPath, { inputPath, duration, fps, tickRate }, stopped, timeout) {
+    const deadline = Date.now() + timeout;
+    let rate = tickRate;
+    if (Math.abs(1 - fps / tickRate) > 0.1) {
+        const first = await decodeWindow(ffmpegPath, { inputPath, limit: 1, width: 64, height: 64 }, deadline, stopped);
+        if (stopped()) return null;
+        rate = writtenRate(tickRate, first?.rate);
+    }
+    const length = Math.min(PLACE_MOST, Math.max(PLACE_FOR, PLACE_FRAMES / rate));
+    const places = duration > length * PLACES
+        ? Array.from({ length: PLACES }, (_, i) => ({ from: floorMs(((duration - length) * i) / (PLACES - 1)), length }))
+        : [{ from: 0, length: duration > 0 ? null : length }];
+    const read = await Promise.all(places.map(place => frameTimes(ffmpegPath, { inputPath, ...place }, stopped, deadline)));
+    const quick = Math.max(...read.map(times => quickerThan(rate, times ?? [])));
+    return quick > 0 ? Math.min(MAX_RATE, Math.ceil(quick - 0.01)) : null;
 }
 
 const floorMs = (seconds) => Math.max(0, Math.floor(seconds * 1000 + 1e-3) / 1000);
@@ -190,6 +264,7 @@ async function heldOver(ffmpegPath, { inputPath, start, end }, deadline) {
  *   opens: boolean,   // frames[0] is the source's first
  *   closes: boolean,  // the last of frames is the source's last
  *   pace: null | { n: number, span: number, margin: number },   // the seconds n frames take around there
+ *   rate: number|null,   // the frame rate ffmpeg takes the source for
  * }>}  A frame's `point` is where this end of the trim goes to make it the one
  *      kept: null for the end of the source.
  */
@@ -263,7 +338,7 @@ async function framesAt(ffmpegPath, request) {
                 point: which === "start" ? startPoint(frames, lo + i, read) : endPoint(frames, lo + i, read, start, closes),
                 jpeg: f.jpeg,
             }));
-            return { frames: shown, index: index === -1 ? -1 : index - lo, held, none: index === -1 && settled, opens: opens && lo === 0, closes: closes && hi === frames.length, pace: paceOf(frames, read) };
+            return { frames: shown, index: index === -1 ? -1 : index - lo, held, none: index === -1 && settled, opens: opens && lo === 0, closes: closes && hi === frames.length, pace: paceOf(frames.map(f => secondsOf(f.tick, read))), rate: read.rate };
         }
         // None before the end so far: at worst it's the one held over the start.
         const toHeld = held ? point - start + (around + 1.5) * step : 0;
@@ -279,7 +354,8 @@ async function framesAt(ffmpegPath, request) {
  * Give a job the times of the frames its trims keep, which ffmpeg-args.js needs
  * to end the picture on the last one and hold it for as long as the source did:
  * a join's trimmed clips, or a conversion that trims a picture or takes a
- * single one. `stopped` is asked between clips whether to carry on.
+ * single one. One of a whole file is given its real rate, where it states less.
+ * `stopped` is asked between clips whether to carry on.
  *
  * @returns {Promise<string|null>} The first file whose trim keeps no frame at
  *      all, as it's after the last. Null when every trim has one, or that
@@ -310,6 +386,10 @@ async function readKeptEnds(ffmpegPath, job, stopped = () => false, timeout = CO
             { inputPath, trim, duration: inputMeta?.duration, fps: inputMeta?.video?.fps, tickRate: inputMeta?.video?.tickRate }, stopped, timeout);
         if (none) return inputPath;
         job.trim = { ...trim, kept };
+    } else if (checksRate(job)) {
+        const { inputPath, inputMeta } = job;
+        const quick = await quickerThanStated(ffmpegPath, { inputPath, duration: inputMeta.duration, fps: inputMeta.video.fps, tickRate: inputMeta.video.tickRate }, stopped, timeout);
+        if (quick) job.inputMeta = { ...inputMeta, video: { ...inputMeta.video, quick } };
     }
     return null;
 }
@@ -344,8 +424,8 @@ async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps, tickRate }
     const before = last.frames[last.index - 1];
     const ordinary = Math.min(1 / fps, ending.length || Infinity, before ? ending.time - before.time : Infinity);
     const lead = held ? Math.round((start - floorMs(first.frames[first.index].time)) * 1000) / 1000 : 0;
-    const { n, span, margin } = last.pace ?? {};
-    const quick = tickRate > 0 && (n / (span + 0.001)) * margin > tickRate ? Math.min(MAX_RATE, Math.ceil(n / span)) : null;
+    const pace = tickRate > 0 && last.pace ? paceOver(writtenRate(tickRate, last.rate), last.pace) : 0;
+    const quick = pace > 0 ? Math.min(MAX_RATE, Math.ceil(pace)) : null;
     return { none: false, kept: { first: from(first), last: from(last), until: from(last) + Math.max(ordinary, shown), ...(lead > 0 ? { lead } : {}), ...(quick ? { quick } : {}) } };
 }
 

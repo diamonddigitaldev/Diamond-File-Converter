@@ -3348,3 +3348,20 @@ You need a short video, an FLV or AVI and a video of several minutes.
       Each scroll bar has a gap between it and what's beside it.
 - [ ] Press Ctrl+A and copy, then paste into a text editor. No icon names are in it,
       such as `content_cut`.
+
+## Whole files that state the wrong frame rate (2026-12-30)
+
+- **A whole conversion keeps every frame of a file that runs faster than it states.**
+  It dropped some, as only trims were checked. An AVI or WMV of one is written at 60
+  frames a second, with frames repeated.
+- **Other files convert as they did.**
+
+> **Status: not yet run by hand.** Frame counts are checked by the test suite.
+
+You need a phone video and a screen recording.
+
+- [ ] Convert the phone video to MP4, MKV and AVI. Each plays smoothly, with the sound
+      in step to the end.
+- [ ] Do the same with the screen recording.
+- [ ] Open **Advanced Options** for a long video. The command appears as quickly as
+      before.
