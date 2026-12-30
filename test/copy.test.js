@@ -32,6 +32,24 @@ test("copy: nothing the app shows has an em dash", () => {
     assert.deepEqual(found, []);
 });
 
+test("copy: the app says \"can't\", not \"cannot\"", () => {
+    const spelledOut = /\b(can|could|do|does|did|is|are|was|were|has|have|will|would) ?not\b|\b(they|it|you) will\b/i;
+    const found = [];
+    for (const file of fs.readdirSync(SRC, { recursive: true })) {
+        const text = /\.(js|html)$/.test(file) ? fs.readFileSync(path.join(SRC, file), "utf8") : "";
+        const shown = /\.js$/.test(file)
+            // The log isn't shown.
+            ? stringsOf(text.split("\n").filter(line => !/^\s*kit\.log\./.test(line)).join("\n"))
+            : text.replace(/<!--[^]*?-->/g, "").split("\n");
+        found.push(...shown.filter(s => spelledOut.test(s)).map(s => `${file}: ${s.trim()}`));
+    }
+    assert.deepEqual(found, []);
+
+    // A tooltip has no full stop, and the same words under a heading do.
+    assert.match(fs.readFileSync(path.join(SRC, "renderer.js"), "utf8"), /\.title = canTrim \? "" : "Duration isn't known for this file, so it can't be trimmed";/);
+    assert.match(fs.readFileSync(path.join(SRC, "index.html"), "utf8"), /Duration isn't known for this file, so it can't be trimmed\.\s/);
+});
+
 test("copy: brackets in a dropdown entry start with a capital", () => {
     const renderer = fs.readFileSync(path.join(SRC, "renderer.js"), "utf8");
     const page = fs.readFileSync(path.join(SRC, "index.html"), "utf8");

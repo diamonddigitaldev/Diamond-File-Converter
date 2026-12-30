@@ -1272,7 +1272,7 @@ test("join: matching clips are copied only into their own container, else re-enc
     assert.equal(d.describeJoinPlan(comparison, { targetExt: "wav", metas: [wav, wav] }).strategy, "demuxer");
     const intoMp3 = d.describeJoinPlan(comparison, { targetExt: "mp3", metas: [wav, wav] });
     assert.equal(intoMp3.strategy, "filter");
-    assert.match(intoMp3.headline, /joined into MP3, not their own format, so they will be re-encoded/);
+    assert.match(intoMp3.headline, /joined into MP3, not their own format, so they'll be re-encoded/);
     const mp4 = { ...wav, formatName: "mov,mp4,m4a,3gp,3g2,mj2" };
     assert.equal(d.joinCopiesInto([mp4, mp4], "mp4"), true);
     assert.equal(d.joinCopiesInto([mp4, mp4], "mkv"), false);

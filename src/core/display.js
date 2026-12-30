@@ -145,7 +145,7 @@
             return { value };
         }
         if (parsed != null && parsed > duration + 0.0005) {
-            return { error: `The end cannot be past the end of the clip, at ${clip}.` };
+            return { error: `The end can't be past the end of the clip, at ${clip}.` };
         }
         const value = parsed == null ? duration : exact(parsed);
         if (value <= start) return { error: `The end must be after the start, at ${formatTimecode(start)}.` };
@@ -442,7 +442,7 @@
     }
 
     const CODEC_LABELS = {
-        libx264: "H.264", libx265: "H.265 / HEVC", libsvtav1: "AV1",
+        libx264: "H.264", libx265: "H.265 / HEVC", "libaom-av1": "AV1",
         "libvpx-vp9": "VP9", libvpx: "VP8", mpeg4: "MPEG-4", mjpeg: "MJPEG",
         prores_ks: "ProRes", wmv2: "WMV", msmpeg4v3: "MS MPEG-4", flv: "Sorenson",
         gif: "GIF", png: "PNG", bmp: "BMP", tiff: "TIFF", libwebp: "WebP",
@@ -814,9 +814,9 @@
     }
 
     const JOIN_BLOCKED = {
-        "unreadable":  "One of these files cannot be read, so it cannot be joined.",
+        "unreadable":  "One of these files can't be read, so it can't be joined.",
         "mixed-kinds": "These are a mix of video and audio-only files. Join files of one kind at a time.",
-        "mixed-audio": "Some of these have sound and some do not, which cannot be joined as they are.",
+        "mixed-audio": "Some of these have sound and some don't, so they can't be joined as they are.",
     };
 
     /**
@@ -843,7 +843,7 @@
             // would not start or end on the frame it was trimmed to.
             return {
                 strategy: "filter",
-                headline: "A clip is trimmed, so these will be re-encoded to cut on the exact frame. It takes longer and the result is not identical to the sources.",
+                headline: "A clip is trimmed, so these will be re-encoded to cut on the exact frame. It takes longer and the result isn't identical to the sources.",
                 reasons: [],
             };
         }
@@ -860,13 +860,13 @@
             // ffmpeg refuses ("Could not write header"). Found by the M3 agent pass.
             return {
                 strategy: "filter",
-                headline: `These match, but they are joined into ${String(targetExt).toUpperCase()}, not their own format, so they will be re-encoded. It takes longer and the result is not identical to the sources.`,
+                headline: `These match, but they're joined into ${String(targetExt).toUpperCase()}, not their own format, so they'll be re-encoded. It takes longer and the result isn't identical to the sources.`,
                 reasons: [],
             };
         }
         return {
             strategy: "filter",
-            headline: "These do not match, so they will be re-encoded to fit together. It takes longer and the result is not identical to the sources.",
+            headline: "These don't match, so they'll be re-encoded to fit together. It takes longer and the result isn't identical to the sources.",
             reasons: comparison.differences.map(d => d.label),
         };
     }

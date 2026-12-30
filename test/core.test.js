@@ -637,7 +637,7 @@ test("probe: an unconfigured binary degrades instead of throwing", async () => {
     probe.setFfprobePath(null);
     const result = await probe.probe("anything.mp4");
     assert.equal(result.ok, false);
-    assert.match(result.error, /not been configured/);
+    assert.match(result.error, /hasn't been configured/);
     probe.setFfprobePath(before);
 });
 
@@ -696,7 +696,7 @@ test("job: createJob takes the mode it is given over any default", () => {
     const bogus = createJob({ inputPath: "clip.mp4", targetExt: "png", mode: formats.MODE.EXTRACT });
     const result = validateJob(bogus);
     assert.equal(result.valid, false);
-    assert.match(result.errors.join(" "), /not valid for/);
+    assert.match(result.errors.join(" "), /isn't valid for/);
 });
 
 test("args: a single frame is taken from the middle, not from black", () => {

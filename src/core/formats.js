@@ -73,19 +73,19 @@ const FORMATS = {
     // -- Video ---------------------------------------------------------------
     mp4: {
         ext: "mp4", label: "MP4", kind: KIND.VIDEO,
-        videoCodecs: ["libx264", "libx265", "libsvtav1", "mpeg4"], defaultVideoCodec: "libx264",
+        videoCodecs: ["libx264", "libx265", "libaom-av1", "mpeg4"], defaultVideoCodec: "libx264",
         audioCodecs: ["aac", "libmp3lame", "ac3"], defaultAudioCodec: "aac",
         supportsStreamCopy: true, supportsAlpha: false,
     },
     mkv: {
         ext: "mkv", label: "MKV", kind: KIND.VIDEO,
-        videoCodecs: ["libx264", "libx265", "libvpx-vp9", "libsvtav1"], defaultVideoCodec: "libx264",
+        videoCodecs: ["libx264", "libx265", "libvpx-vp9", "libaom-av1"], defaultVideoCodec: "libx264",
         audioCodecs: ["aac", "libmp3lame", "libopus", "flac", "ac3"], defaultAudioCodec: "aac",
         supportsStreamCopy: true, supportsAlpha: false,
     },
     webm: {
         ext: "webm", label: "WebM", kind: KIND.VIDEO,
-        videoCodecs: ["libvpx-vp9", "libvpx", "libsvtav1"], defaultVideoCodec: "libvpx-vp9",
+        videoCodecs: ["libvpx-vp9", "libvpx", "libaom-av1"], defaultVideoCodec: "libvpx-vp9",
         audioCodecs: ["libopus", "libvorbis"], defaultAudioCodec: "libopus",
         supportsStreamCopy: true, supportsAlpha: true,
     },

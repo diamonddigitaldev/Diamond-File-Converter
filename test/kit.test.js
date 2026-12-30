@@ -231,6 +231,36 @@ test("every icon is hidden from screen readers, and every icon-only button has a
     }
 });
 
+test("text beside an icon is marked, so the kit levels the two", () => {
+    // In a button it's any span after the icon: bare text there sits lower.
+    const html = read("index.html"), renderer = read("renderer.js");
+    const beside = [...html.matchAll(/<span class="material-icons-round[^>]*>[a-z_]+<\/span>([^\n]*)/g)].map(m => m[1].trim());
+    assert.ok(beside.some(rest => rest === "<span>Add Files</span>"), "the scan reads the page");
+    assert.deepEqual(beside.filter(rest => rest && !rest.startsWith("<")), []);
+    for (const name of ["card-name", "card-from", "status-text"]) assert.ok(renderer.includes(`"${name} kit-beside-icon"`), name);
+    const kitCss = fs.readFileSync(require.resolve("@diamonddigitaldev/electron-kit/css/kit.css"), "utf8");
+    assert.match(kitCss, /\.kit-beside-icon,\n\.btn > \.material-icons-round \+ span/, "a kit from before that does nothing with it");
+});
+
+test("the enlarged frame's dialog is the kit's own: its width, what it starts on and its line of help", () => {
+    const view = read("frame-view.js"), css = read("styles.css");
+    const options = /kit\.ui\.dialog\(\{[^]*?\n    \}\);/.exec(view)[0];
+    for (const option of [/\bwide: true/, /\bfocus: \(\) => thumbs\[end\]/, /\bnote: FRAME_VIEW_HINT/]) assert.match(options, option);
+    assert.match(css, /\.frame-dialog \{[^}]*--dialog-width:/);
+    assert.doesNotMatch(css, /frame-dialog[^{}]*\{[^}]*(user-select|max-width)|frame-dialog \.kit-dialog-footer/);
+    assert.doesNotMatch(view + read("renderer.js") + css, /kit-gap/);
+});
+
+test("no icon can be selected or copied", () => {
+    // The kit's rule covers its own class only, and !important in the app's would beat it.
+    const kitCss = fs.readFileSync(require.resolve("@diamonddigitaldev/electron-kit/css/kit.css"), "utf8");
+    assert.match(kitCss, /\n\.material-icons-round \{\n    user-select: none !important;/);
+    const css = read("styles.css");
+    assert.ok(!/user-select:[^;]*!important/.test(css));
+    assert.ok(!/font-family:[^;]*Material/i.test(css + read("index.html") + read("renderer.js") + read("frame-view.js")), "an icon by any other class");
+    assert.ok(!/material-icons(?!-round|\/|\b-round)/.test(read("renderer.js") + read("frame-view.js")));
+});
+
 test("ffmpeg and ffprobe are packed per platform, where main.js looks for them, and only once", () => {
     const build = require("../electron-builder.cjs");
     const main = read("main.js");

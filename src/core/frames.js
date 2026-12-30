@@ -15,13 +15,14 @@
 
 const { spawn } = require("child_process");
 
-const { trimsPicture, picksFrame, frameTime } = require("./ffmpeg-args");
+const { trimsPicture, picksFrame, frameTime, readInput, readsFromZero, FROM_ZERO } = require("./ffmpeg-args");
 
 // How far to look for frames when none are where the frame rate says, each a
 // multiple of the last: a screen recording can hold one frame for a minute.
 const WIDEN = 6;
 const MAX_TRIES = 6;
 const DEFAULT_STEP = 0.04;
+const MAX_RATE = 240;
 const HELD_FOR = 0.1;       // seconds a picture must stay up after a start, to be the first
 const TIMEOUT_MS = 20000;   // for everything one request decodes
 const CONVERT_TIMEOUT_MS = 60000;   // the same for a conversion, which goes wrong without it
@@ -38,12 +39,11 @@ function toTicks(micros, { num, den }) {
 /** The stretch of a source to decode: every frame with its time on stderr, and its picture on stdout. */
 function buildWindowArgs({ inputPath, from = 0, to = null, limit = null, width, height }) {
     const args = ["-hide_banner", "-nostdin"];
-    if (from > 0) args.push("-ss", String(from));
-    if (to != null) args.push("-t", String(Math.max(0.001, Math.round((to - from) * 1000) / 1000)));
+    args.push(...readInput(inputPath, from, to != null ? Math.max(0.001, to - from) : null));
     // Renumbered once their times are read: unevenly spaced frames can share a
     // tick of the encoder's clock, and the second of a pair would be dropped.
-    args.push("-i", inputPath, "-an", "-sn", "-dn",
-        "-vf", `showinfo=checksum=0,settb=1/25,setpts=N,scale=w='min(${width},iw)':h='min(${height},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`);
+    args.push("-an", "-sn", "-dn",
+        "-vf", `${readsFromZero(inputPath, from) ? `${FROM_ZERO},` : ""}showinfo=checksum=0,settb=1/25,setpts=N,scale=w='min(${width},iw)':h='min(${height},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`);
     if (limit != null) args.push("-frames:v", String(limit));
     args.push("-fps_mode", "passthrough", "-enc_time_base", "1/25", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "-");
     return args;
@@ -121,6 +121,22 @@ function keeper({ clock, startMicros }, start, end, held = false) {
 }
 
 const secondsOf = (tick, { clock, startMicros }) => (tick * clock.num) / clock.den - startMicros / 1e6;
+
+/**
+ * How long three frames in a row usually take, as { n, span, margin }, or as
+ * many as there are. Three, as a file may keep times to the millisecond, and
+ * usually, as a phone's or a camera's can each be a few out. Where too few are
+ * left to say what's usual, it's the longest, with a wider margin. Null for a
+ * single frame.
+ */
+function paceOf(frames, read) {
+    const n = Math.min(3, frames.length - 1);
+    if (n < 1 || !read.clock) return null;
+    const spans = frames.slice(n).map((f, i) => ((f.tick - frames[i].tick) * read.clock.num) / read.clock.den);
+    spans.sort((a, b) => a - b);
+    return spans.length < 3 ? { n, span: spans.at(-1), margin: 0.9 } : { n, span: spans[Math.floor((spans.length - 1) / 2)], margin: 0.97 };
+}
+
 const floorMs = (seconds) => Math.max(0, Math.floor(seconds * 1000 + 1e-3) / 1000);
 
 /**
@@ -173,6 +189,7 @@ async function heldOver(ffmpegPath, { inputPath, start, end }, deadline) {
  *   none: boolean,    // ... known for certain, not for want of looking further
  *   opens: boolean,   // frames[0] is the source's first
  *   closes: boolean,  // the last of frames is the source's last
+ *   pace: null | { n: number, span: number, margin: number },   // the seconds n frames take around there
  * }>}  A frame's `point` is where this end of the trim goes to make it the one
  *      kept: null for the end of the source.
  */
@@ -193,6 +210,9 @@ async function framesAt(ffmpegPath, request) {
 
     // A frame to spare on each side, since a point rarely sits right on one.
     let back = (around + (which === "end" ? 2.5 : around > 0 ? 1.5 : 0)) * step;
+    // Enough of them to tell how fast they come, where that's asked: at the
+    // source's end there are none after it to go by.
+    if (request.pace) back = Math.max(back, 8.5 * step);
     let ahead = (around + 2.5) * step;
     for (let tries = 0; tries < MAX_TRIES; tries++) {
         const from = floorMs(point - back);
@@ -243,7 +263,7 @@ async function framesAt(ffmpegPath, request) {
                 point: which === "start" ? startPoint(frames, lo + i, read) : endPoint(frames, lo + i, read, start, closes),
                 jpeg: f.jpeg,
             }));
-            return { frames: shown, index: index === -1 ? -1 : index - lo, held, none: index === -1 && settled, opens: opens && lo === 0, closes: closes && hi === frames.length };
+            return { frames: shown, index: index === -1 ? -1 : index - lo, held, none: index === -1 && settled, opens: opens && lo === 0, closes: closes && hi === frames.length, pace: paceOf(frames, read) };
         }
         // None before the end so far: at worst it's the one held over the start.
         const toHeld = held ? point - start + (around + 1.5) * step : 0;
@@ -287,7 +307,7 @@ async function readKeptEnds(ffmpegPath, job, stopped = () => false, timeout = CO
     } else if (trimsPicture(job)) {
         const { inputPath, trim, inputMeta } = job;
         const { none, kept } = await keptEnds(ffmpegPath,
-            { inputPath, trim, duration: inputMeta?.duration, fps: inputMeta?.video?.fps }, stopped, timeout);
+            { inputPath, trim, duration: inputMeta?.duration, fps: inputMeta?.video?.fps, tickRate: inputMeta?.video?.tickRate }, stopped, timeout);
         if (none) return inputPath;
         job.trim = { ...trim, kept };
     }
@@ -299,9 +319,10 @@ async function readKeptEnds(ffmpegPath, job, stopped = () => false, timeout = CO
  * goes, counted from where the trim starts, as `kept`. That is null when nothing
  * is trimmed, the source can't be read or it gives no frame rate to hold its
  * last frame by. `kept.lead` is how long before the start the first one came up,
- * for one held over it. `none` is true when the trim is known to keep no frame.
+ * for one held over it. `kept.quick` is the rate frames come at, where that's
+ * faster than the source states, `tickRate`. `none` is true when the trim is known to keep no frame.
  */
-async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps }, stopped, timeout) {
+async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps, tickRate }, stopped, timeout) {
     const start = trim?.start > 0 ? trim.start : 0;
     if (!(duration > 0) || !(fps > 0) || (!start && trim?.end == null)) return { none: false, kept: null };
     const request = { inputPath, start, end: trim.end, duration, fps, width: 64, height: 64, timeout };
@@ -309,7 +330,7 @@ async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps }, stopped,
     if (!first || stopped()) return { none: false, kept: null };
     const held = first.held && first.index >= 0;
     // A neighbour of the last one, to tell a frame held to the cut from the source's end.
-    const last = await framesAt(ffmpegPath, { ...request, which: "end", around: 1, heldFrom: held ? floorMs(first.frames[first.index].time) : null });
+    const last = await framesAt(ffmpegPath, { ...request, which: "end", around: 1, pace: true, heldFrom: held ? floorMs(first.frames[first.index].time) : null });
     if (!(first.index >= 0) || !(last?.index >= 0)) return { none: Boolean(first.none && last?.none), kept: null };
     // Frames before a start of 0:00 don't exist, so neither do negative times.
     const from = (reply) => Math.max(0, reply.frames[reply.index].time - start);
@@ -323,7 +344,9 @@ async function keptEnds(ffmpegPath, { inputPath, trim, duration, fps }, stopped,
     const before = last.frames[last.index - 1];
     const ordinary = Math.min(1 / fps, ending.length || Infinity, before ? ending.time - before.time : Infinity);
     const lead = held ? Math.round((start - floorMs(first.frames[first.index].time)) * 1000) / 1000 : 0;
-    return { none: false, kept: { first: from(first), last: from(last), until: from(last) + Math.max(ordinary, shown), ...(lead > 0 ? { lead } : {}) } };
+    const { n, span, margin } = last.pace ?? {};
+    const quick = tickRate > 0 && (n / (span + 0.001)) * margin > tickRate ? Math.min(MAX_RATE, Math.ceil(n / span)) : null;
+    return { none: false, kept: { first: from(first), last: from(last), until: from(last) + Math.max(ordinary, shown), ...(lead > 0 ? { lead } : {}), ...(quick ? { quick } : {}) } };
 }
 
 /**

@@ -12,6 +12,8 @@ const path = require("path");
 const { OUTPUT_ROUTING, CONFLICT } = require("./job");
 const formats = require("./formats");
 
+const MAX_STAGED_STEM = 200;   // bytes
+
 /**
  * The next free filename: "file (1).ext", "file (2).ext", ...
  * `isTaken` says which names aren't free. By default that's what is on disk;
@@ -160,15 +162,16 @@ function resolveOutputPath(job, context = {}) {
 }
 
 /**
- * Where to write an output that replaces something already on disk, until it
- * has finished: "clip.dfc-partial.mp4" beside "clip.mp4". The extension stays
- * last because ffmpeg picks the muxer from it.
+ * Where to write an output until it has finished: "clip.dfc-partial.mp4" beside
+ * "clip.mp4". The extension stays last because ffmpeg picks the muxer from it.
  */
 function getStagingPath(outputPath, isDirectory, isTaken = fs.existsSync) {
-    if (isDirectory) return getUniqueDirPath(`${outputPath}.dfc-partial`, isTaken);
-    const ext = path.extname(outputPath);
-    const stem = path.basename(outputPath, ext);
-    return getUniquePath(path.join(path.dirname(outputPath), `${stem}.dfc-partial${ext}`), isTaken);
+    const ext = isDirectory ? "" : path.extname(outputPath);
+    let stem = path.basename(outputPath, ext);
+    // A file name can be 255 bytes long, and one near that has no room for more.
+    while (Buffer.byteLength(stem) > MAX_STAGED_STEM) stem = [...stem].slice(0, -1).join("");
+    const staged = path.join(path.dirname(outputPath), `${stem}.dfc-partial${ext}`);
+    return isDirectory ? getUniqueDirPath(staged, isTaken) : getUniquePath(staged, isTaken);
 }
 
 /** Create the directory an output will be written into. */

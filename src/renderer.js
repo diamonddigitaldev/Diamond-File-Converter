@@ -131,6 +131,7 @@ const SKIP_REASONS = {
     "unsupported":  "not a supported format",
     "not-included": "turned off in folder options",
     "excluded":     "turned off in folder options",
+    "unfinished":   "a temporary file",
 };
 
 /** The rows behind "Show Them": each file's name, and why it was skipped. The kit shows the first 50. */
@@ -192,7 +193,7 @@ async function ingestPaths(inputPaths) {
         reportIngest({ added, skipped, duplicates, truncated: result.truncated, found: result.files.length });
 
         for (const err of result.errors ?? []) {
-            kit.ui.toast(`Could not read ${p.basename(err.path)}: ${err.error}`, { type: "danger" });
+            kit.ui.toast(`Couldn't read ${p.basename(err.path)}: ${err.error}`, { type: "danger" });
         }
     } catch (_) {
         // The scan itself failed, so folders cannot be expanded. Queue whatever
@@ -437,7 +438,7 @@ function buildCard(job) {
     icon.textContent = display.iconForKind(job.kind);
 
     const name = document.createElement("span");
-    name.className = "card-name";
+    name.className = "card-name kit-beside-icon";
     name.textContent = p.basename(job.filePath);
     name.title = job.filePath;
 
@@ -493,7 +494,7 @@ function buildCard(job) {
     convert.className = "card-convert";
 
     const from = document.createElement("span");
-    from.className = "card-from";
+    from.className = "card-from kit-beside-icon";
     from.textContent = job.ext.toUpperCase();
 
     const arrow = document.createElement("span");
@@ -517,7 +518,7 @@ function buildCard(job) {
     const dot = document.createElement("span");
     dot.className = "status-dot";
     const statusText = document.createElement("span");
-    statusText.className = "status-text";
+    statusText.className = "status-text kit-beside-icon";
     status.append(dot, statusText);
 
     // -- progress: the kit's thin bar, named for the file. A percent of null is
@@ -816,8 +817,9 @@ const ENCODER_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast",
 // fraction when someone deliberately asked for one.
 
 // `placed` is whether the start was put where it is, and `middle` whether it is
-// a single frame's own default: the middle, until it's moved.
-const trimState = { duration: 0, start: 0, end: 0, pendingEnd: null, available: false, placed: false, middle: false };
+// a single frame's own default: the middle, until it's moved. `rangeEnd` is
+// where the end was put, kept while Single Frame has none; null for the file's own.
+const trimState = { duration: 0, start: 0, end: 0, rangeEnd: null, available: false, placed: false, middle: false };
 
 // What is wrong with each typed box, if anything. Held apart from trimState:
 // a bad entry is never applied, so the slider keeps describing the last good
@@ -1023,10 +1025,8 @@ function renderFramesChoice(sections) {
         button.setAttribute("aria-pressed", String(active));
     }
 
-    // One handle for one frame: the second would have nothing to mean. Nor may
-    // it linger where it was left, or the one handle there is could not be
-    // dragged past a point that is no longer on screen.
-    if (single && trimState.available) trimState.end = trimState.duration;
+    // One handle for one frame: the second would have nothing to mean. Where it
+    // was left is no limit on the one there is (setupTrim()).
     $("jm-trim-thumb-end").classList.toggle("d-none", single);
     $("jm-trim-slider").classList.toggle("single", single);
     $("jm-trim-end-field").classList.toggle("d-none", single);
@@ -1129,10 +1129,6 @@ function setupTrim() {
     if (!trimState.available) return;
 
     trimState.start = Math.min(trimState.start ?? 0, duration);
-    trimState.end = trimState.pendingEnd != null
-        ? Math.min(trimState.pendingEnd, duration)
-        : duration;
-    trimState.pendingEnd = null;
     // One frame starts from the middle, which is what the conversion takes when
     // no position is asked for: the first is a fade-in or a black slate often enough.
     if (isSingleFrame()) {
@@ -1142,6 +1138,9 @@ function setupTrim() {
         trimState.middle = false;
         trimState.start = 0;
     }
+    // The single frame can have been moved past it, which leaves no range.
+    if (!isSingleFrame() && trimState.start >= trimState.rangeEnd) trimState.rangeEnd = null;
+    trimState.end = isSingleFrame() ? duration : Math.min(trimState.rangeEnd ?? duration, duration);
     renderTrim();
 }
 
@@ -1227,6 +1226,7 @@ function commitTrimEntry(which) {
 /** Put one end of the trim exactly there, and show it everywhere. */
 function setTrimPoint(which, seconds) {
     trimState[which] = seconds;
+    if (which === "end") trimState.rangeEnd = seconds;
     if (which === "start") Object.assign(trimState, { placed: true, middle: false });
     renderTrim();
     requestFramePreviews();
@@ -1355,7 +1355,7 @@ function loadSettingsIntoForm(settings) {
     $("jm-achannels").value = a.channels ?? "";
 
     Object.assign(trimState, { start: t.start ?? 0, placed: t.start != null, middle: false });
-    trimState.pendingEnd = t.end ?? null;
+    trimState.rangeEnd = t.end ?? null;
 
     // Codec and quality selects depend on the target, so they are populated by
     // syncModalControls; stash the wanted values for it to apply.
@@ -1418,13 +1418,13 @@ function syncModalControls() {
     // not "no codec" — resolve it, or CRF gets disabled and silently dropped
     // for every job left on the default.
     const codec = effectiveVideoCodec();
-    const supportsPreset = ["libx264", "libx265", "libsvtav1"].includes(codec);
+    const supportsPreset = ["libx264", "libx265"].includes(codec);
     fillSelect($("jm-encpreset"), ENCODER_PRESETS.map(x => ({ value: x, label: x })),
         $("jm-encpreset").dataset.wanted || undefined, "Encoder default");
     $("jm-encpreset").disabled = !supportsPreset;
     $("jm-encpreset").parentElement.classList.toggle("d-none", !supportsPreset);
 
-    const usesCrf = ["libx264", "libx265", "libsvtav1", "libvpx-vp9", "libvpx"].includes(codec);
+    const usesCrf = ["libx264", "libx265", "libaom-av1", "libvpx-vp9", "libvpx"].includes(codec);
     $("jm-crf-note").textContent = usesCrf
         ? "Lower is better quality and a bigger file. 18–28 is the usual range."
         : (codec ? "This codec uses a target bitrate rather than constant quality." : "");
@@ -1519,7 +1519,7 @@ function readSettingsFromForm() {
     const num = (id) => { const v = $(id).value; return v === "" ? null : Number(v); };
     // Match syncModalControls: quality mode is only meaningful once the
     // effective codec is known.
-    const usesCrf = ["libx264", "libx265", "libsvtav1", "libvpx-vp9", "libvpx"]
+    const usesCrf = ["libx264", "libx265", "libaom-av1", "libvpx-vp9", "libvpx"]
         .includes(effectiveVideoCodec());
     const byBitrate = !usesCrf || $("jm-quality-mode").value === "bitrate";
 
@@ -1814,7 +1814,7 @@ async function addJoinPaths(inputPaths) {
             found: result.files.length,
         });
         for (const err of result.errors ?? []) {
-            kit.ui.toast(`Could not read ${p.basename(err.path)}: ${err.error}`, { type: "danger" });
+            kit.ui.toast(`Couldn't read ${p.basename(err.path)}: ${err.error}`, { type: "danger" });
         }
     } catch (_) {
         // The scan itself failed, so folders cannot be expanded. List whatever
@@ -1943,13 +1943,13 @@ function buildJoinRow(clip, index) {
     toggle.type = "button";
     toggle.className = `btn btn-sm join-trim-toggle d-inline-flex align-items-center gap-1 ${open ? "btn-secondary" : "btn-outline-secondary"}`;
     toggle.disabled = !canTrim;
-    toggle.title = canTrim ? "" : "Duration is not known for this file, so it cannot be trimmed.";
+    toggle.title = canTrim ? "" : "Duration isn't known for this file, so it can't be trimmed";
     toggle.setAttribute("aria-expanded", String(open));
     toggle.append(
         Object.assign(document.createElement("span"), {
             className: "material-icons-round", textContent: "content_cut",
         }),
-        document.createTextNode(trimmed ? "Trimmed" : "Trim"),
+        Object.assign(document.createElement("span"), { textContent: trimmed ? "Trimmed" : "Trim" }),
     );
     toggle.firstChild.setAttribute("aria-hidden", "true");
     toggle.addEventListener("click", () => {

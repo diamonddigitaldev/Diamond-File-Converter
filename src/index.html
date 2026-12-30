@@ -29,7 +29,7 @@
              everything under it jumped 7px on every switch. -->
             <div id="toolbar" class="d-flex gap-2 align-items-center">
                 <button id="btn-add-files" class="btn btn-sm btn-secondary d-inline-flex align-items-center gap-1">
-                    <span class="material-icons-round" aria-hidden="true" style="font-size:16px">note_add</span>Add Files
+                    <span class="material-icons-round" aria-hidden="true" style="font-size:16px">note_add</span><span>Add Files</span>
                 </button>
                 <!-- Add Folder still opens the picker on one click. The options
                      get their own trigger beside it rather than turning the
@@ -37,7 +37,7 @@
                      and it must not grow a step. -->
                 <div class="scan-options">
                     <button id="btn-add-folder" class="btn btn-sm btn-secondary d-inline-flex align-items-center gap-1">
-                        <span class="material-icons-round" aria-hidden="true" style="font-size:16px">create_new_folder</span>Add Folder
+                        <span class="material-icons-round" aria-hidden="true" style="font-size:16px">create_new_folder</span><span>Add Folder</span>
                     </button>
                     <button id="btn-scan-options" class="btn btn-sm btn-secondary scan-options-toggle"
                             title="Folder Options" aria-label="Folder Options" aria-haspopup="true" aria-expanded="false">
@@ -85,7 +85,7 @@
         <!-- The bulk bar (Bulk Edit), shown when a selection exists -->
         <div id="bulk-bar" class="bulk-bar d-none">
             <input type="checkbox" id="bulk-select-all" class="form-check-input card-select" title="Select all">
-            <span id="bulk-count" class="fw-semibold"></span>
+            <span id="bulk-count" class="fw-semibold kit-beside-icon"></span>
             <div class="bulk-sep"></div>
             <label class="small text-body-secondary" for="bulk-target" id="bulk-target-label">Convert all to</label>
             <select id="bulk-target" class="form-select form-select-sm bulk-select"></select>
@@ -93,7 +93,7 @@
             <span class="bulk-space" aria-hidden="true"></span>
             <div class="bulk-actions">
                 <button id="bulk-edit" class="btn btn-sm btn-primary d-inline-flex align-items-center gap-1">
-                    <span class="material-icons-round" style="font-size:15px" aria-hidden="true">tune</span>Bulk Edit
+                    <span class="material-icons-round" style="font-size:15px" aria-hidden="true">tune</span><span>Bulk Edit</span>
                 </button>
                 <button id="bulk-remove" class="btn btn-sm btn-outline-danger">Remove</button>
                 <button id="bulk-deselect" class="btn btn-sm btn-outline-secondary d-none">Deselect</button>
@@ -121,7 +121,7 @@
                 <div class="join-scroll">
                     <ol id="join-list" class="join-list"></ol>
                     <button id="btn-join-add-more" class="btn btn-sm btn-secondary join-add-more d-inline-flex align-items-center gap-1">
-                        <span class="material-icons-round" style="font-size:16px" aria-hidden="true">add</span>Add More
+                        <span class="material-icons-round" style="font-size:16px" aria-hidden="true">add</span><span>Add More</span>
                     </button>
                 </div>
 
@@ -368,7 +368,7 @@
                 <div id="jm-trim-copy-note" class="form-text d-none">Copying can keep a few extra frames.</div>
               </div>
               <div id="jm-trim-unavailable" class="form-text d-none">
-                Duration is not known for this file, so it cannot be trimmed.
+                Duration isn't known for this file, so it can't be trimmed.
               </div>
             </div>
 

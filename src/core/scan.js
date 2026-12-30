@@ -68,6 +68,9 @@ async function scanPaths(inputPaths, options = {}) {
         files.push(filePath);
     };
 
+    // What this app hasn't finished writing, or didn't get to finish.
+    const unfinished = (name) => /\.dfc-(partial|old)( \(\d+\))?(\.[^.]+)?$/i.test(name);
+
     async function walk(dir, depth) {
         if (truncated) return;
 
@@ -85,6 +88,7 @@ async function scanPaths(inputPaths, options = {}) {
         for (const entry of entries) {
             if (truncated) return;
             const full = path.join(dir, entry.name);
+            if (unfinished(entry.name)) { skipped.push({ path: full, reason: "unfinished" }); continue; }
 
             if (entry.isDirectory()) {
                 dirs.push(full);

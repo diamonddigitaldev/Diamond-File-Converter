@@ -14,11 +14,14 @@ const { STREAM_MODE } = require("./job");
 
 // Codecs that take a constant-quality value via -crf. Everything else that
 // supports a quality knob uses -q:v, which runs on an inverted scale.
-const CRF_CODECS = new Set(["libx264", "libx265", "libsvtav1", "libvpx-vp9", "libvpx"]);
+const CRF_CODECS = new Set(["libx264", "libx265", "libaom-av1", "libvpx-vp9", "libvpx"]);
 // Codecs whose -preset flag ffmpeg understands.
-const PRESET_CODECS = new Set(["libx264", "libx265", "libsvtav1"]);
+const PRESET_CODECS = new Set(["libx264", "libx265"]);
+// At its own speed this encoder takes minutes over a second or two of video. 6 is
+// the fastest it goes, and five times as fast as 5 for a file about 7% bigger.
+const SPEED = { "libaom-av1": ["-cpu-used", "6", "-row-mt", "1"] };
 // Codecs that need an explicit 8-bit 4:2:0 pixel format for player compatibility.
-const NEEDS_YUV420P = new Set(["libx264", "libx265"]);
+const NEEDS_YUV420P = new Set(["libx264", "libx265", "libaom-av1"]);
 
 // Six digits, not four: ffmpeg widens the field rather than truncating, so
 // %04d runs frame_9999 straight into frame_10000 and the directory stops
@@ -33,7 +36,7 @@ const FINE_CLOCK = 60000;
 // many times the bitrate asked for. An AVI fills every tick with no frame in it,
 // and a WMV states the clock as its rate. Those, and joins, get a steady rate,
 // with this many places a second for unevenly timed frames to land in.
-const TIMED_CODECS = new Set(["libx264", "libx265", "libvpx", "libvpx-vp9", "libsvtav1", "prores_ks"]);
+const TIMED_CODECS = new Set(["libx264", "libx265", "libvpx", "libvpx-vp9", "libaom-av1", "prores_ks"]);
 const STEADY_CONTAINERS = new Set(["avi", "wmv"]);
 const STEADY_FPS = 60;
 // Anything that shows a GIF or an animated WebP holds a very short frame for a
@@ -42,7 +45,13 @@ const STEADY_FPS = 60;
 const STEADY_IMAGE_FPS = 50;
 // Seconds a trim can go without a picture before its sound is read on its own.
 const LATE_PICTURE = 0.1;
-const FROM_ZERO = "atrim=start=0";
+// Where the picture's frames are stored out of order, ffmpeg looks 3/23 of a
+// second ahead of a seek for one to start on. In these two, looking before the
+// first finds one much later, or none. So near the start nothing is sought: the
+// file is read from its beginning, and what falls before the start is dropped.
+const SEEKS_PAST_START = new Set([".flv", ".avi"]);
+const NEAR_START = 0.2;
+const FROM_ZERO = "trim=start=0";
 // An FLV takes no time earlier than its first packet's. Reordered frames start
 // below zero, and with few pictures a second the encoder holds them back until
 // the sound has already been written.
@@ -87,14 +96,10 @@ function buildArgs(job, opts = {}) {
     const lead = !copying && mode !== formats.MODE.ASSEMBLE ? job.trim?.kept?.lead ?? 0 : 0;
     const seek = mode === formats.MODE.THUMBNAIL ? frameTime(job) : start;
 
-    // Input-side seek. Fast and frame-accurate for re-encodes; with -c copy it
-    // lands on the nearest preceding keyframe, which is inherent to remuxing.
-    const seekTo = (seconds) => { if (seconds > 0) args.push("-ss", formatSeconds(seconds)); };
-
     if (mode === formats.MODE.ASSEMBLE) {
         // A single still looped into a clip of a fixed length.
         const fps = job.video?.fps ?? DEFAULT_ASSEMBLE_FPS;
-        seekTo(seek);
+        if (seek > 0) args.push("-ss", formatSeconds(seek));
         args.push("-loop", "1", "-framerate", String(fps), "-i", job.inputPath);
         args.push("-t", formatSeconds(durationOrDefault(job, DEFAULT_STILL_DURATION)));
     } else {
@@ -110,9 +115,9 @@ function buildArgs(job, opts = {}) {
         // Subtitles come from the one that's read from the start itself.
         if (apart) args.push("-an", ...(lead > 0 ? ["-sn"] : []));
         if (!soundOnly || !beforePicture(job)) {
-            seekTo(seek - lead);
-            if (span != null && !copying) args.push("-t", formatSeconds(span + lead));
-            args.push("-i", job.inputPath);
+            // Fast and frame-accurate for re-encodes; with -c copy it lands on
+            // the nearest preceding keyframe, which is inherent to remuxing.
+            args.push(...readInput(job.inputPath, seek - lead, span != null && !copying ? span + lead : null));
         }
         if (apart || (soundOnly && beforePicture(job))) args.push(...soundInput(job));
         if (apart && lead > 0) args.push("-map_chapters", "1");
@@ -127,6 +132,7 @@ function buildArgs(job, opts = {}) {
     // follows the same rule, so the last frame shown is the last one written.
     const hasPicture = target.kind !== formats.KIND.AUDIO && mode !== formats.MODE.EXTRACT;
     if (span != null && !copying && hasPicture) videoFilters.unshift(trimFilter(span, lead));
+    if (!copying && mode !== formats.MODE.ASSEMBLE && readsFromZero(job.inputPath, seek - lead)) videoFilters.unshift(FROM_ZERO);
 
     if (wantsPalette) {
         // A generated palette is the difference between a usable GIF and a
@@ -159,6 +165,7 @@ function buildArgs(job, opts = {}) {
         if (codec && PRESET_CODECS.has(codec) && job.video?.preset) {
             args.push("-preset", job.video.preset);
         }
+        args.push(...(SPEED[codec] ?? []));
         if (codec && NEEDS_YUV420P.has(codec)) {
             args.push("-pix_fmt", "yuv420p");
         }
@@ -222,7 +229,7 @@ function buildArgs(job, opts = {}) {
         if (job.audio?.bitrate) args.push("-b:a", normaliseBitrate(job.audio.bitrate));
         if (job.audio?.sampleRate) args.push("-ar", String(job.audio.sampleRate));
         if (job.audio?.channels) args.push("-ac", String(job.audio.channels));
-        if (beforePicture(job)) args.push("-af", FROM_ZERO);
+        if (soundFromZero(job)) args.push("-af", soundTrim(job));
     }
 
     // -- Mode-specific output shaping ----------------------------------------
@@ -310,11 +317,8 @@ function buildJoinArgs(spec, opts = {}) {
             const { start, end } = clip.trim ?? {};
             // -t before -i limits what is read from *this* input. The graph's
             // own trim then ends the picture on the exact frame.
-            const read = (lead) => {
-                if (start != null && start > 0) args.push("-ss", formatSeconds(start - lead));
-                if (end != null && end > (start ?? 0)) args.push("-t", formatSeconds(end - (start ?? 0) + lead));
-                args.push("-i", clip.inputPath);
-            };
+            const read = (lead) => args.push(...readInput(clip.inputPath, (start ?? 0) - lead,
+                end != null && end > (start ?? 0) ? end - (start ?? 0) + lead : null));
             if (!soundApart(clip)) { read(0); continue; }
             args.push("-an");
             read(clip.trim.kept.lead ?? 0);
@@ -332,6 +336,7 @@ function buildJoinArgs(spec, opts = {}) {
             if (codec && PRESET_CODECS.has(codec) && spec.output?.video?.preset) {
                 args.push("-preset", spec.output.video.preset);
             }
+            args.push(...(SPEED[codec] ?? []));
             if (codec && NEEDS_YUV420P.has(codec)) args.push("-pix_fmt", "yuv420p");
             if (target.ext === "flv") args.push("-bsf:v", `setts=pts=PTS:dts=${FLV_DTS}`);
         }
@@ -380,6 +385,7 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
         if (wantsVideo) {
             const steps = [];
             const { start, end, kept } = clip.trim ?? {};
+            if (readsFromZero(clip.inputPath, (start ?? 0) - (kept?.lead ?? 0))) steps.push(FROM_ZERO);
             if (end != null && end > (start ?? 0)) steps.push(trimFilter(end - (start ?? 0), kept?.lead ?? 0));
             if (width && height) {
                 // Fit inside the frame and pad, rather than stretching a clip
@@ -394,7 +400,7 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
             inputs.push(`[v${i}]`);
         }
         if (wantsAudio) {
-            chains.push(`[${sound}:a]${beforePicture(clip) ? `${FROM_ZERO},` : ""}aresample=${rate},aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}]`);
+            chains.push(`[${sound}:a]${soundFromZero(clip) ? `${soundTrim(clip)},` : ""}aresample=${rate},aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}]`);
             inputs.push(`[a${i}]`);
         }
     });
@@ -421,6 +427,22 @@ function trimFilter(span, lead = 0) {
     return `trim=end=${formatSeconds(span + lead)}${lead > 0 ? ":end_frame=1" : ""}`;
 }
 
+/** Is a trim that starts here read from the file's beginning (SEEKS_PAST_START)? */
+function readsFromZero(inputPath, seconds) {
+    return seconds > 0 && seconds < NEAR_START && SEEKS_PAST_START.has(path.extname(String(inputPath)).toLowerCase());
+}
+
+/**
+ * The input to read `length` seconds from `seconds` in, or on to the end. Read
+ * from the beginning, what comes first has times below zero, for FROM_ZERO to drop.
+ */
+function readInput(inputPath, seconds, length = null) {
+    const zero = readsFromZero(inputPath, seconds);
+    const limit = length != null ? ["-t", formatSeconds(length + (zero ? seconds : 0))] : [];
+    if (zero) return [...limit, "-itsoffset", `-${formatSeconds(seconds)}`, "-i", inputPath];
+    return [...(seconds > 0 ? ["-ss", formatSeconds(seconds)] : []), ...limit, "-i", inputPath];
+}
+
 /** Where a single frame is taken from: the time chosen, or the middle. */
 function frameTime(job) {
     const { start } = job.trim ?? {};
@@ -444,14 +466,20 @@ function soundApart(source) {
     return beforePicture(source) || (source.trim?.start > 0 && source.trim.kept?.lead > 0);
 }
 
-/**
- * A trim's sound, as an input of its own. Before the first picture it's read
- * from the beginning, and what falls before the start is dropped later.
- */
+/** Is a trim's sound read from the file's beginning, with what falls before the start dropped later? */
+function soundFromZero(source) {
+    return beforePicture(source) || readsFromZero(source.inputPath, source.trim?.start);
+}
+
+function soundTrim({ trim: { start, end } }) {
+    return `a${FROM_ZERO}${end != null && end > start ? `:end=${formatSeconds(end - start)}` : ""}`;
+}
+
+/** A trim's sound, as an input of its own. */
 function soundInput(source) {
     const { start, end } = source.trim;
     const until = end != null && end > start;
-    if (beforePicture(source)) {
+    if (soundFromZero(source)) {
         return ["-vn", "-sn", ...(until ? ["-t", formatSeconds(end)] : []), "-itsoffset", `-${formatSeconds(start)}`, "-i", source.inputPath];
     }
     return ["-vn", "-ss", formatSeconds(start), ...(until ? ["-t", formatSeconds(end - start)] : []), "-i", source.inputPath];
@@ -481,9 +509,12 @@ function unevenlyTimed(video) {
     return video?.tickRate > 210 && video.fps < 70;
 }
 
-/** Would this conversion leave frames out, if ffmpeg chose its rate? */
+/**
+ * Would this conversion leave frames out, if ffmpeg chose its rate? It also does
+ * where a source states less than it runs at, which a trim's frames show.
+ */
 function losesFrames(job) {
-    return unevenlyTimed(job.inputMeta?.video) && ratesItself(job);
+    return (unevenlyTimed(job.inputMeta?.video) || job.trim?.kept?.quick > 0) && ratesItself(job);
 }
 
 /** Does this conversion write a moving picture at no rate in particular? */
@@ -509,7 +540,12 @@ function steadyRate(job) {
     const most = target?.ext === "gif" ? STEADY_IMAGE_FPS : Infinity;
     if (job.video?.fps) return Math.min(job.video.fps, most);
     if (!ratesItself(job) || keepsTimes(job)) return null;
-    if (losesFrames(job)) return target.kind === formats.KIND.IMAGE ? STEADY_IMAGE_FPS : STEADY_FPS;
+    if (losesFrames(job)) {
+        if (target.kind === formats.KIND.IMAGE) return STEADY_IMAGE_FPS;
+        // Its pace was read at the trim's end alone, where a short burst can
+        // pass for it: only a source that states over 60 goes by it.
+        return job.inputMeta?.video?.tickRate > STEADY_FPS ? Math.max(STEADY_FPS, job.trim?.kept?.quick ?? 0) : STEADY_FPS;
+    }
     const { fps, tickRate } = job.inputMeta?.video ?? {};
     if (Math.max(fps || 0, tickRate || 0) > most) return most;
     if (!(job.trim?.kept?.lead > 0)) return null;
@@ -744,6 +780,9 @@ module.exports = {
     picksFrame,
     readsFrames,
     frameTime,
+    readInput,
+    readsFromZero,
+    FROM_ZERO,
     buildArgs,
     buildJoinArgs,
     buildFrameCountArgs,
