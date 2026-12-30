@@ -437,7 +437,7 @@ function buildCard(job) {
     icon.textContent = display.iconForKind(job.kind);
 
     const name = document.createElement("span");
-    name.className = "card-name";
+    name.className = "card-name kit-beside-icon";
     name.textContent = p.basename(job.filePath);
     name.title = job.filePath;
 
@@ -493,7 +493,7 @@ function buildCard(job) {
     convert.className = "card-convert";
 
     const from = document.createElement("span");
-    from.className = "card-from";
+    from.className = "card-from kit-beside-icon";
     from.textContent = job.ext.toUpperCase();
 
     const arrow = document.createElement("span");
@@ -517,7 +517,7 @@ function buildCard(job) {
     const dot = document.createElement("span");
     dot.className = "status-dot";
     const statusText = document.createElement("span");
-    statusText.className = "status-text";
+    statusText.className = "status-text kit-beside-icon";
     status.append(dot, statusText);
 
     // -- progress: the kit's thin bar, named for the file. A percent of null is
@@ -1949,7 +1949,7 @@ function buildJoinRow(clip, index) {
         Object.assign(document.createElement("span"), {
             className: "material-icons-round", textContent: "content_cut",
         }),
-        document.createTextNode(trimmed ? "Trimmed" : "Trim"),
+        Object.assign(document.createElement("span"), { textContent: trimmed ? "Trimmed" : "Trim" }),
     );
     toggle.firstChild.setAttribute("aria-hidden", "true");
     toggle.addEventListener("click", () => {
