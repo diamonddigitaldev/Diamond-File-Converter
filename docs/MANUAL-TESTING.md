@@ -3304,3 +3304,42 @@ and a 60 fps video.
       converts, and plays from the start.
 - [ ] Convert a few seconds of the 60 fps video to GIF and open it in a browser. It
       plays at the video's speed.
+
+## AV1, early trims, quitting part-way and wording (2026-12-30)
+
+- **AV1 converts.** It failed on Windows. **Encoder preset** no longer shows for it.
+- **A trim from the first moments of an FLV or AVI keeps the right picture.** It
+  could open much later, or on nothing.
+- **A trim of a file that states the wrong frame rate ends on the frame shown.**
+- **A trim's end stays put** when you go to **Single Frame** and back, or change the
+  format or codec. It went back to the end of the file.
+- **Quitting part-way removes unfinished files.** Until a file is finished it's named
+  like `clip.dfc-partial.mp4`.
+- **Messages use contractions,** such as "can't" for "cannot".
+
+> **Status: not yet run by hand.** The scroll bars, the icons and quitting part-way
+> were checked in the app on Windows, and on Linux in a container.
+
+You need a short video, an FLV or AVI and a video of several minutes.
+
+- [ ] Convert the short video to MP4 with the **AV1** codec. It converts, and plays.
+- [ ] Do the same to WebM and MKV.
+- [ ] Trim the FLV or AVI to start at `0:00.05`. **First frame** shows a picture from
+      the very start. Convert it to MP4. It opens on that picture, with the sound in step.
+- [ ] Set it to **PNG** and **Single Frame** at `0:00.05`. The image is the same picture.
+- [ ] Set a video to **PNG**, and put the range's start and end somewhere in the
+      middle. Press **Single Frame**, then **Frames in Range**. Both are where you left them.
+- [ ] Press **Single Frame**, move the frame past where the range ended, and go back.
+      The range now runs from there to the end of the file.
+- [ ] Trim a video, then change its codec. The trim's end hasn't moved.
+- [ ] Convert the long video to WebM and look in its folder. There's a
+      `.dfc-partial.webm` file, and it takes its proper name when it's done.
+- [ ] Start that again, choose **Overwrite**, and close the app part-way. It closes
+      within a few seconds. The finished file from before is still there and plays,
+      and there's no `.dfc-partial` file.
+- [ ] Do the same with a join, and with a video set to **PNG**. Nothing unfinished
+      is left.
+- [ ] Add enough files to scroll the cards, the Join list and **Advanced Options**.
+      Each scroll bar has a gap between it and what's beside it.
+- [ ] Press Ctrl+A and copy, then paste into a text editor. No icon names are in it,
+      such as `content_cut`.
