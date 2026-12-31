@@ -1856,7 +1856,7 @@ async function addJoinClips(filePaths) {
     // answered, so unlike the grid — where metadata only enriches a card that
     // is already useful — Join genuinely waits on it.
     await Promise.all(added.map(async (clip) => {
-        clip.meta = await api.probeFile(clip.filePath);
+        ({ stamp: clip.stamp, ...clip.meta } = await api.probeFile(clip.filePath));
     }));
     renderJoin();
     return added.length;
@@ -2281,6 +2281,7 @@ async function runJoin() {
             fps: clip.meta?.video?.fps ?? null,
             tickRate: clip.meta?.video?.tickRate ?? null,
             sampleRate: clip.meta?.audio?.sampleRate ?? null,
+            stamp: clip.stamp,
         })),
         targetExt: $("join-format").value,
         output: { dir: $("join-dir").value, nameTemplate: $("join-name").value.trim() },

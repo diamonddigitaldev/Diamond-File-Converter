@@ -17,6 +17,7 @@ const path = require("path");
 const { STATUS } = require("./job");
 const { buildArgs, buildJoinArgs, buildConcatList } = require("./ffmpeg-args");
 const paths = require("./paths");
+const { CLIP_UNREADABLE, clipProblem } = require("./clips");
 
 // How long a finished file is retried for while something else has it, or the
 // file it replaces, open: a virus scanner often looks at a new file at once.
@@ -331,7 +332,7 @@ class JobRunner extends EventEmitter {
         }
 
         const child = this.spawn(this.ffmpegPath, args, { windowsHide: true });
-        const entry = { job, child, outputPath, writePath, isDirectory, cancelled: false, stderr: "", tempDir, aside: null };
+        const entry = { job, child, outputPath, writePath, isDirectory, cancelled: false, stderr: "", tempDir, aside: null, leftOut: false };
         this.active.set(job.id, entry);
 
         job.status = STATUS.RUNNING;
@@ -358,6 +359,8 @@ class JobRunner extends EventEmitter {
         // failure has a usable message without buffering an entire log.
         child.stderr.setEncoding("utf8");
         child.stderr.on("data", (chunk) => {
+            // Looked for as it comes: the tail loses it once later clips have more to say.
+            if (job.join?.strategy === "demuxer" && LEFT_OUT.test(entry.stderr.slice(-200) + chunk)) entry.leftOut = true;
             entry.stderr = (entry.stderr + chunk).slice(-4000);
         });
 
@@ -374,6 +377,8 @@ class JobRunner extends EventEmitter {
         const complete = (code) => {
             clearTimeout(again);
             this.active.delete(job.id);
+            // ffmpeg can call it a success with a clip, or the rest of one, left out.
+            const clipsWrong = job.join ? clipProblem(job.join.clips) ?? (entry.leftOut ? CLIP_UNREADABLE : null) : null;
 
             if (entry.cancelled || this._cancelledAll) {
                 // Not on every try: it blocks while something has the file open.
@@ -390,6 +395,9 @@ class JobRunner extends EventEmitter {
                 if (!first) this._cleanupPartial(writePath);
                 this._finish(job, back ? { status: STATUS.CANCELLED }
                     : { status: STATUS.ERROR, error: `Cancelled, but the old folder is now ${path.basename(entry.aside)}.` });
+            } else if (clipsWrong) {
+                this._cleanupPartial(writePath);
+                this._finish(job, { status: STATUS.ERROR, error: clipsWrong });
             } else if (code === 0 && /Output file is empty, nothing was encoded/.test(entry.stderr)) {
                 // ffmpeg calls this a success, and can leave a file nothing opens.
                 this._cleanupPartial(writePath);
@@ -708,6 +716,10 @@ const STDERR_NOISE = [
 // they set off, so the first match is the root rather than a symptom.
 const STDERR_CAUSE = /(invalid data|no such file|permission denied|not found|unsupported|cannot |could not |unable to|does not (support|contain)|decode error|error while|error opening|error initializing|too large|out of memory)/i;
 
+// A join that copies stops at a clip it can't open or go on reading, and so
+// leaves out that one, or all of those after it.
+const LEFT_OUT = /Impossible to open|Error during demuxing|Error retrieving a packet from demuxer/;
+
 // ffmpeg couldn't open the input at all: cut short, or not what its name says.
 const STDERR_UNREADABLE = /moov atom not found|error opening input: (invalid data found|end of file)/i;
 
@@ -727,7 +739,7 @@ function withoutComponent(line) {
  */
 function lastMeaningfulLine(stderr, joining = false) {
     if (!stderr) return null;
-    if (STDERR_UNREADABLE.test(stderr)) return joining ? "One of the clips can't be read." : "This file can't be read.";
+    if (STDERR_UNREADABLE.test(stderr)) return joining ? CLIP_UNREADABLE : "This file can't be read.";
 
     const lines = stderr.split(/\r?\n/)
         .map(l => l.trim())

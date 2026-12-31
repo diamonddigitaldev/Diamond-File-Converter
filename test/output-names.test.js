@@ -80,7 +80,11 @@ function harness(t, { concurrency = 4 } = {}) {
 
     /** Join two files into `name`.mp4. The first one's name is its id. */
     function join(source, name) {
-        const clips = [source, "second.mov"].map((file) => ({ inputPath: path.join(dir, file), duration: 1 }));
+        const clips = [source, "second.mov"].map((file) => {
+            const inputPath = path.join(dir, file);
+            fs.writeFileSync(inputPath, file);
+            return { inputPath, duration: 1, stamp: fs.statSync(inputPath) };
+        });
         run(source, source, () => createJoinJob({
             id: source, clips, targetExt: "mp4", output: { dir, nameTemplate: name },
         }), "join");

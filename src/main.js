@@ -11,6 +11,7 @@ const { Batches } = require("./core/batches");
 const { buildArgs, readsFrames } = require("./core/ffmpeg-args");
 const { framesAt, readKeptEnds, TIMEOUT_MS } = require("./core/frames");
 const probe = require("./core/probe");
+const { stampOf, clipProblem } = require("./core/clips");
 const paths = require("./core/paths");
 const scan = require("./core/scan");
 const { menuItems } = require("./menu");
@@ -368,6 +369,12 @@ async function runSubmittedJoin(spec) {
         return { jobId: job.id, status: STATUS.ERROR, error: validation.errors[0] };
     }
 
+    const problem = clipProblem(job.join.clips);
+    if (problem) {
+        kit.log.error(`Join refused: ${problem}`);
+        return { jobId: job.id, status: STATUS.ERROR, error: problem };
+    }
+
     const empty = await readKeptEndsInTurn(job);
     if (batches.isCancelled(job.id)) return { jobId: job.id, status: STATUS.CANCELLED };
     if (empty) return noPicture(job, empty);
@@ -392,7 +399,11 @@ kit.ipc.handle(IPC.QUEUE_SET_CONCURRENCY, (_event, n) => {
     kit.settings.set({ concurrency: n });
 });
 
-kit.ipc.handle(IPC.PROBE_FILE, (_event, filePath) => probe.probe(filePath));
+// The stamp is from before it's read, so a change meanwhile is seen as one.
+kit.ipc.handle(IPC.PROBE_FILE, async (_event, filePath) => {
+    const stamp = await stampOf(filePath);
+    return { ...await probe.probe(filePath), stamp };
+});
 
 kit.ipc.handle(IPC.FS_SCAN, (_event, inputPaths, options) => scan.scanPaths(inputPaths ?? [], options ?? {}));
 

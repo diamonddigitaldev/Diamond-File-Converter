@@ -3446,6 +3446,8 @@ You need a folder of about 20 videos.
 - **The image count on a card is easier to read** in the light theme.
 - **A file that can't be opened says so in plain words.**
 - **Cancelling several conversions says so once.**
+- **A join fails when a clip has changed or gone since it was added.** It used to say it
+  worked, with part of the clip missing.
 
 > **Status: checked in the running app on Windows, 2026-12-31, by a script.** Not yet run
 > by hand.
@@ -3463,7 +3465,11 @@ You need `clip.mov` and `clip.avi` in one folder, and a text file renamed to `ba
 - [ ] Convert `bad.mp4` to MKV. The card says "Failed: This file can't be read." and all
       of it fits.
 - [ ] In Join, add two videos of different sizes. Replace the second with a text file of the
-      same name, then press **Join**. It says "One of the clips can't be read."
+      same name, then press **Join**. It says the clip "has changed. Add it again."
+- [ ] In Join, add three videos that match, so it says they'll be joined without
+      re-encoding. Delete the second one's file, then press **Join**. It says "One of the
+      clips can't be read." and no joined file is made. Put the file back and press
+      **Join** again. All three are in the joined file.
 - [ ] Start three long conversions, each from its own card, then a fourth with the bar's
       **Convert**. Press the bar's **Cancel**. All four stop, and "Conversion cancelled."
       shows once.

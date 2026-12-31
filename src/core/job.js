@@ -74,6 +74,7 @@ function createJoinJob(spec = {}) {
         fps: clip.fps ?? null,
         tickRate: clip.tickRate ?? null,
         sampleRate: clip.sampleRate ?? null,
+        stamp: clip.stamp ?? null,   // the file as it was when it was added (clips.js)
     }));
 
     const targetExt = formats.canonicalExt(spec.targetExt ?? spec.output?.ext ?? "") ?? null;

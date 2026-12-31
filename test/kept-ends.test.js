@@ -46,7 +46,7 @@ function submitting(read = readKeptEnds, probe = async () => ({ ok: false, error
     const exported = [];
     const batches = new Batches({ cancelInRunner() {}, ask: async () => ({ choice: "skip", all: false }) });
     const context = vm.createContext({
-        ...job, path, batches, readsFrames, readKeptEnds: read,
+        ...job, path, batches, readsFrames, readKeptEnds: read, clipProblem: () => null,
         appSettings: () => ({ outputRouting: "alongside", outputDir: null, nameTemplate: "{name}", onConflict: "ask" }),
         probe: { probe },
         kit: { log: { warn() {}, error() {} } },
