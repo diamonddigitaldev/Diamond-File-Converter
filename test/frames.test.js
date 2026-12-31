@@ -60,6 +60,9 @@ function numbered() {
 
 const X264 = ["-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-crf", "8", "-pix_fmt", "yuv420p"];
 const AV1 = { codec: "libaom-av1" };
+// From ffmpeg 7, which Linux has, an MP4 can end as its last frame starts, where that
+// has no length of its own, and it isn't shown. So the last is given one.
+const lasts = (ticks) => ["-bsf:v", `setts=pts=PTS:dts=DTS:duration=${ticks}`];
 const CLIPS = {
     "even.mp4":   { rate: "25", fps: 25, codec: [...X264, "-bf", "2"] },
     "ntsc.mp4":   { rate: "30000/1001", fps: 29.97, codec: X264 },
@@ -68,18 +71,18 @@ const CLIPS = {
         "-enc_time_base", "1/1000", "-fps_mode", "passthrough", ...X264] },
     // Ten frames in a row, then a wait: closer together than its average rate.
     "bursts.mp4": { rate: "25", fps: 18.94, codec: ["-vf", "settb=1/90000,setpts='(N*0.017+0.4*floor(N/10))/TB'",
-        "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-video_track_timescale", "90000"] },
+        "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-video_track_timescale", "90000", ...lasts(3600)] },
     // Its clock ticks once a frame.
     "coarse.avi": { rate: "25", fps: 25, codec: ["-c:v", "mpeg4", "-q:v", "2", "-g", "30"] },
     // A still screen: frame 30 is held for three seconds.
     "held.mp4":   { rate: "25", fps: 14, codec: ["-vf", "settb=1/90000,setpts='(N*0.04+3*gt(N,30))/TB'",
-        "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-video_track_timescale", "90000"] },
+        "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-video_track_timescale", "90000", ...lasts(3600)] },
     // The same as most recorders write it, which doesn't say how long a frame is held.
     "reordered.mp4": { rate: "25", fps: 14, codec: ["-vf", "settb=1/90000,setpts='(N*0.04+3*gt(N,30))/TB'",
-        "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000"] },
+        "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000", ...lasts(3600)] },
     // 60 a second that averages far fewer, as a recording of a mostly still screen does.
     "quick.mp4": { rate: "60", fps: 20, codec: ["-vf", "settb=1/90000,setpts='(N/60+1*gt(N,40)+1*gt(N,80))/TB'",
-        "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000"] },
+        "-enc_time_base", "1/90000", "-fps_mode", "passthrough", ...X264, "-bf", "2", "-video_track_timescale", "90000", ...lasts(1500)] },
     // So unevenly timed that it states the rate of its clock, 90,000, and
     // ffmpeg goes by its average instead. A second's hold every 45 frames.
     "clocked.mp4": { rate: "25", fps: 19.4, tickRate: 90000, codec: ["-vf", "settb=1/90000,setpts='(N/25+floor(N/45)+mod(N*N*37+N*1009,2311)/90000)/TB'",
@@ -1019,6 +1022,25 @@ test("a join keeps every frame of a recording with pauses, at no more than it ne
         const rate = rateOf(buildJoinArgs(job.join, { outputPath: "a.mp4" }));
         assert.ok(rate >= 5 && rate <= most, `at ${rate}, not up to ${most}`);
     }
+});
+
+test("a join of a recording that ends as its last frame starts keeps every frame it shows", { skip }, async () => {
+    // Its header is made to end there, as ffmpeg 7 writes it: the length its edit list plays for.
+    const file = path.join(dir, "ends-early.mp4");
+    const data = fs.readFileSync((await clip("held.mp4")).inputPath);
+    const list = data.indexOf("elst") + 4;
+    assert.equal(data.readUInt32BE(list + 4), 1, "one edit");
+    data.writeUInt32BE(6560, list + 8);
+    fs.writeFileSync(file, data);
+    const shows = await numbersIn(file);
+    assert.deepEqual(shows, Array.from({ length: COUNT - 1 }, (_, i) => i));
+    const part = { inputPath: file, duration: 6.56, fps: 14, tickRate: 25, trim: { start: null, end: null }, hasVideo: true, hasAudio: false, width: WIDTH, height: HEIGHT };
+    const job = { join: { strategy: "filter", clips: [part, { ...part }], output: { ext: "mp4", video: { crf: 8 } } } };
+    assert.equal(await readKeptEnds(ffmpeg, job), null);
+    const outputPath = path.join(dir, `join-${exports_++}.mp4`);
+    const { status, stderr } = await runToEnd(buildJoinArgs(job.join, { outputPath, progress: false }));
+    assert.equal(status, 0, stderr.slice(-400));
+    assert.deepEqual((await numbersIn(outputPath)).filter((n, i, all) => n !== all[i - 1]), [...shows, ...shows]);
 });
 
 test("a join of long film with pulldown, or of pictures that open half a frame late, isn't sped up", { skip }, async () => {
