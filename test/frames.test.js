@@ -1050,7 +1050,7 @@ test("a join of long film with pulldown, or of pictures that open half a frame l
     await run(["-f", "lavfi", "-i", "color=s=64x64:r=24", "-frames:v", "5200", ...X264, "-preset", "ultrafast", "-bf", "0", "-video_track_timescale", "60000",
         "-bsf:v", `setts=time_base=1/60000:pts=${held}:dts=${held}`, film]);
     // 25 a second, with a pause every 30, opening 20 ms after the sound.
-    const late = path.join(dir, "late.mp4");
+    const late = path.join(dir, "opens-late.mp4");
     const times = "N*3600+45000*floor(N/30)+1800";
     await run(["-f", "lavfi", "-i", "color=s=64x64:r=25", "-f", "lavfi", "-i", "sine=440:d=5", "-map", "0:v", "-map", "1:a", "-frames:v", "90", ...X264, "-bf", "0", "-c:a", "aac",
         "-video_track_timescale", "90000", "-bsf:v", `setts=time_base=1/90000:pts=${times}:dts=${times}`, late]);

@@ -162,6 +162,28 @@ test("the shared parts are the kit's: no toast, prompt, drop zone, action bar or
     }
 });
 
+test("Convert's and Join's files are in the kit's list box, with the drop zone in it", () => {
+    // The box scrolls inside and lights while files are dragged over. The drop
+    // zone fills it only when it's straight inside.
+    const renderer = read("renderer.js");
+    const css = read("styles.css");
+    for (const [box, zone] of [["convert-box", "convertZone"], ["join-box", "joinZone"]]) {
+        assert.match(read("index.html"), new RegExp(`<div id="${box}" class="kit-list-box">`));
+        assert.ok(renderer.includes(`$("${box}").prepend(${zone});`), `${zone} goes straight in ${box}`);
+        assert.match(renderer, new RegExp(`\\b${zone}\\.hidden = `), `${zone} is hidden once there are files`);
+    }
+    for (const own of [".grid-scroll", ".join-scroll", ".empty-state", ".drag-over"]) {
+        assert.ok(!css.includes(own), `styles.css has ${own}`);
+    }
+});
+
+test("a view changed while the page starts has its drop zones, and closing Folder Options never browses", () => {
+    const renderer = read("renderer.js");
+    const start = renderer.slice(renderer.indexOf("FORMATS = await api.getFormats();"), renderer.indexOf('$("convert-box").prepend(convertZone);'));
+    assert.equal(start.match(/\bawait\b/g).length, 1, "nothing is waited for between the formats and the drop zones");
+    assert.match(renderer, /if \(!isOpen\(\) \|\| !e\.target\.closest\("\.kit-drop-zone"\)[^]*?e\.stopPropagation\(\);\r?\n    \}, true\);/);
+});
+
 test("the kit's action bar can change Convert's words, so \"Convert 2 Selected\" is shown", () => {
     // A kit whose update() has no runLabel ignores it without a word: the
     // button would keep saying "Convert" while running only the selection.
@@ -211,8 +233,8 @@ test("Join's bar has \"Joining XX%\" under it, and its settings lock while it ru
     assert.match(renderer, /: "Joining…";/);
     // The list and Add More go inert and grey; the side's fields are disabled.
     // The scroller itself is never inert, or a long list couldn't be scrolled.
-    assert.match(renderer, /for \(const child of scroll\.children\) child\.inert = locked;/);
-    assert.ok(!/scroll\.inert\b/.test(renderer), "an inert scroller loses its scrollbar");
+    assert.match(renderer, /\$\("join-clips"\)\.inert = locked;/);
+    assert.ok(!/\$\("join-box"\)\.inert\b/.test(renderer), "an inert scroller loses its scrollbar");
     assert.match(renderer, /\["join-format", "join-name", "btn-join-browse"\]\) \$\(id\)\.disabled = locked;/);
     // A drop during a join doesn't change what's being joined.
     assert.match(renderer, /if \(joinRunning\) \{\r?\n\s+kit\.ui\.toast\("Wait for the join to finish/);

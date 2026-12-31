@@ -66,7 +66,8 @@ test("copy: brackets in a dropdown entry start with a capital", () => {
 
 test("copy: the line over a trim's slider is in Title Case, in Advanced Options and in Join", () => {
     const strings = stringsOf(fs.readFileSync(path.join(SRC, "renderer.js"), "utf8")).filter(s => /covering|keeping/i.test(s));
-    assert.equal(strings.length, 4);
+    // Two in each, one of Join's measured but never seen, and a clip's line in Join.
+    assert.equal(strings.length, 5);
     assert.deepEqual(strings.filter(s => !/^`(Covering|Keeping) \$\{/.test(s)), []);
 
     const { describeOutput } = require("../src/core/display");

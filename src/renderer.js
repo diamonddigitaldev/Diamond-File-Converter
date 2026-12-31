@@ -387,12 +387,14 @@ function setTarget(ids, targetExt) {
 
 // -- Rendering ---------------------------------------------------------------
 
-/** Show the grid or its empty state, and the bar while there's anything for it to say. */
+/** Convert's drop zone (kit.ui.dropZone()), made as the page starts. */
+let convertZone = null;
+
+/** Show the grid or its drop zone, and the bar while there's anything for it to say. */
 function renderFrame() {
     const hasJobs = jobs.length > 0;
 
-    $("empty-state").classList.toggle("d-none", hasJobs);
-    $("grid-scroll").classList.toggle("d-none", !hasJobs);
+    convertZone.hidden = hasJobs;
     // With every card removed, files still converting keep the bar, and its Cancel.
     $("action-bar").classList.toggle("d-none", !hasJobs && inFlight.size === 0);
 }
@@ -1067,32 +1069,26 @@ function layOutTrim(frames, single) {
 
 /** What the span covers and how many images that is about to write, live as it changes. */
 function renderKept() {
-    const kept = $("jm-trim-kept");
-    const span = display.formatTimecode(trimState.end - trimState.start) ?? "0:00";
-    if (!framesMode() || isSingleFrame()) {
-        kept.classList.remove("stacked");
-        kept.textContent = isSingleFrame() ? "" : `Keeping ${span}`;
-        return;
-    }
-    const meta = trimSample()?.meta;
-    const line = (time, images) => [
-        frameEl("span", "", { textContent: `Covering ${time}` }),
-        ...(images ? [frameEl("span", "dot", { textContent: " · " }), frameEl("span", "", { textContent: images })] : []),
-    ];
-    kept.replaceChildren(...line(span, display.describeOutput("frames", readTrim(), meta)));
-    // One line or two is settled by the longest text this file can give, so it
-    // never changes during a drag.
-    const longest = `${display.formatTimecode(Math.floor(trimState.duration)) ?? "0:00"}.000`;
-    $("jm-trim-kept-ruler").replaceChildren(...line(longest, display.describeOutput("frames", null, meta)));
-    fitKept();
+    const kept = $("jm-trim-kept"), ruler = $("jm-trim-kept-ruler");
+    const line = (seconds, tail, trim) => {
+        const time = `${display.formatTimecode(seconds) ?? "0:00"}${tail}`;
+        if (!framesMode()) return `Keeping ${time}`;
+        return [`Covering ${time}`, display.describeOutput("frames", trim, trimSample()?.meta)].filter(Boolean).join(" · ");
+    };
+    const single = isSingleFrame();
+    kept.textContent = single ? "" : line(trimState.end - trimState.start, "", readTrim());
+    // The longest text this file can give settles where it goes, so it never
+    // moves during a drag.
+    ruler.textContent = single ? "" : line(Math.floor(trimState.duration), ".000", null);
+    fitKept(kept.parentElement, ruler);
 }
 
-function fitKept() {
-    const kept = $("jm-trim-kept"), row = kept.parentElement;
+/** A trim's text goes under its two boxes only when it, measured by its ruler, doesn't fit between them with its gaps. */
+function fitKept(row, ruler) {
     if (!row.clientWidth) return;
     const boxes = [...row.querySelectorAll(".trim-field")].reduce((sum, field) => sum + field.offsetWidth, 0);
     const room = row.clientWidth - boxes - 2 * parseFloat(getComputedStyle(row).columnGap);
-    kept.classList.toggle("stacked", kept.childElementCount > 1 && $("jm-trim-kept-ruler").offsetWidth > room);
+    row.classList.toggle("kept-under", ruler.textContent !== "" && ruler.offsetWidth > room);
 }
 
 function setFrameMode(next) {
@@ -1253,7 +1249,8 @@ function initTrimSlider() {
     $("jm-frame-previews").append(...pictures);
     $("jm-trim-start-input").before(frameStepButton(-1, () => stepSingleFrame(-1)));
     $("jm-trim-start-input").after(frameStepButton(1, () => stepSingleFrame(1)));
-    new ResizeObserver(fitKept).observe($("jm-trim-kept").parentElement);
+    const keptRow = $("jm-trim-kept").parentElement;
+    new ResizeObserver(() => fitKept(keptRow, $("jm-trim-kept-ruler"))).observe(keptRow);
 
     for (const which of ["start", "end"]) {
         const input = $(`jm-trim-${which}-input`);
@@ -1874,8 +1871,9 @@ function joinClipSpan(clip) {
 
 function renderJoin() {
     const hasClips = joinClips.length > 0;
-    $("join-empty").classList.toggle("d-none", hasClips);
-    $("join-body").classList.toggle("d-none", !hasClips);
+    joinZone.hidden = hasClips;
+    $("join-clips").classList.toggle("d-none", !hasClips);
+    $("join-side").classList.toggle("d-none", !hasClips);
     if (!hasClips) {
         $("join-plan").className = "join-plan";
         $("join-plan").textContent = "";
@@ -2004,7 +2002,14 @@ function buildJoinTrim(clip, metaLine, toggle) {
     const endField = field("end", "End");
     const kept = el("span", "trim-kept text-body-secondary");
     const fields = el("div", "trim-fields");
-    fields.append(startField.wrap, kept, endField.wrap);
+    // As in Advanced Options, the longest text this clip can give settles where
+    // it goes, so it never moves during a drag.
+    const ruler = el("span", "trim-kept kept-ruler", {
+        textContent: `Keeping ${display.formatTimecode(Math.floor(duration)) ?? "0:00"}.000`,
+    });
+    ruler.setAttribute("aria-hidden", "true");
+    fields.append(startField.wrap, kept, ruler, endField.wrap);
+    new ResizeObserver(() => fitKept(fields, ruler)).observe(fields);
 
     const error = el("div", "form-text text-danger d-none", { id: `${uid}-error`, role: "alert" });
 
@@ -2227,14 +2232,12 @@ function renderJoinActions() {
  * the clip list (order, trims, removing, Add More) and the side's fields. The
  * list is made inert rather than each control disabled, so the rows keep their
  * own disabled states (the first row's Move Up) for when it unlocks. The
- * scroller itself stays live: an inert scroller takes its scrollbar and wheel
+ * box around it stays live: an inert scroller takes its scrollbar and wheel
  * with it, and a long list needs to be looked through while it joins.
  */
 function renderJoinLock() {
     const locked = Boolean(joinRunning);
-    const scroll = document.querySelector("#join-body .join-scroll");
-    for (const child of scroll.children) child.inert = locked;
-    scroll.classList.toggle("is-locked", locked);
+    $("join-clips").inert = locked;
     for (const id of ["join-format", "join-name", "btn-join-browse"]) $(id).disabled = locked;
 }
 
@@ -2295,6 +2298,8 @@ async function runJoin() {
 
 /** Join's progress bar (kit.ui.progress()), made in setupJoin. */
 let joinProgress = null;
+/** Join's drop zone (kit.ui.dropZone()), made in setupJoin. */
+let joinZone = null;
 
 function setupJoin() {
     joinProgress = kit.ui.progress({ label: "Joining" });
@@ -2303,13 +2308,13 @@ function setupJoin() {
     // The same drop zone as Convert's, from the kit, so the two sections read
     // as one app: only the icon and the label change. Files dropped anywhere
     // in Join, or picked with its button, join the list.
-    const { zone } = kit.ui.dropZone($("join-view"), {
+    joinZone = kit.ui.dropZone($("join-view"), {
         onPaths: addJoinPaths,
         icon: "merge_type",
         label: "Drag & Drop Files to Join Here",
         onBrowse: browseJoinFiles,
-    });
-    $("join-empty").append(zone);
+    }).zone;
+    $("join-box").prepend(joinZone);
 
     $("btn-join-add-more").addEventListener("click", browseJoinFiles);
     $("btn-join-clear").addEventListener("click", () => { joinClips = []; renderJoin(); });
@@ -2375,6 +2380,13 @@ function setupScanOptions() {
     });
     popover.addEventListener("click", (e) => e.stopPropagation());
     document.addEventListener("click", () => { if (isOpen()) setOpen(false); });
+    // Empty, the drop zone fills the view and browses wherever it's clicked, so
+    // a click there to close the popover only closes it.
+    document.addEventListener("click", (e) => {
+        if (!isOpen() || !e.target.closest(".kit-drop-zone") || e.target.closest("button")) return;
+        setOpen(false);
+        e.stopPropagation();
+    }, true);
     document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && isOpen()) { setOpen(false); e.stopPropagation(); }
     }, true);
@@ -2416,11 +2428,13 @@ document.addEventListener("DOMContentLoaded", async () => {
         busy: () => (inFlight.size > 0 ? "A conversion is running." : joinRunning ? "A join is running." : null),
     });
 
+    // The formats come last: with them a change of view draws its section
+    // (onViewChange), and the drop zones it needs are made below without a wait.
+    const settings = await kitApi.getSettings();
     FORMATS = await api.getFormats();
     TARGETS = FORMATS.targetsByExt;
     DESCRIPTORS = FORMATS.descriptors;
 
-    const settings = await kitApi.getSettings();
     if (settings?.scan) scanPrefs = { ...scanPrefs, ...settings.scan };
     setupScanOptions();
     setupJoin();
@@ -2431,13 +2445,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     // against a stray drop navigating the window to the file. Join takes its
     // own (setupJoin). While files are over Convert, it's lit (.drag-over), so
     // a grid with cards is the target too.
-    const { zone } = kit.ui.dropZone($("convert-view"), {
+    convertZone = kit.ui.dropZone($("convert-view"), {
         onPaths: (paths) => ingestFromAnywhere(paths),
         icon: "swap_horiz",
         label: "Drag & Drop Files or Folders Here",
         onBrowse: () => browseFiles(),
-    });
-    $("empty-state").append(zone);
+    }).zone;
+    $("convert-box").prepend(convertZone);
 
     // The header's Add Files and Add Folder serve both sections, so they take
     // the same reading as a drop: whichever section is showing gets the files.
@@ -2528,8 +2542,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
 
     // Clicking the grid background clears the selection.
-    $("grid-scroll").addEventListener("click", (e) => {
-        if (e.target === $("grid-scroll") || e.target === $("job-grid")) clearSelection();
+    $("convert-box").addEventListener("click", (e) => {
+        if (e.target === $("convert-box") || e.target === $("job-grid")) clearSelection();
     });
 
     // The grid's own keys, through the kit's guard: never while someone types

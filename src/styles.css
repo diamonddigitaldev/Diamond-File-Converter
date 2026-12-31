@@ -38,14 +38,10 @@ a {
 
 /* ── Convert ───────────────────────────────────────────────────────────────── */
 
-/* The Convert view: its drop target, the selection bar, the grid and the
-   action bar, one column in the kit's content area. The grid scrolls, not the
-   view, so the bars stay put. */
+/* The Convert view: the selection bar, the grid in the kit's list box and the
+   action bar. The kit makes it a column, and the box scrolls inside, so the
+   bars stay put. */
 .convert-view {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    min-height: 0;
     gap: 0.75rem;
 }
 
@@ -116,22 +112,6 @@ a {
     border-top: 1px solid var(--bs-border-color);
 }
 
-.empty-state {
-    flex: 1 1 auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 0;
-}
-
-/* Once there are cards the whole grid area is the drop target, so there is no
-   separate zone to aim at: lit while files are over Convert (.drag-over, the
-   kit's, on its drop area). */
-.convert-view.drag-over .grid-scroll {
-    border-color: rgba(var(--accent-rgb), var(--wash-active-border));
-    background-color: rgba(var(--accent-rgb), var(--wash-active-fill));
-}
-
 /* ── Bulk edit bar ───────────────────────────────────────────────────────── */
 
 /* It wraps rather than breaking its words over two lines, laid out as the kit's
@@ -189,17 +169,6 @@ a {
 }
 
 /* ── Grid ────────────────────────────────────────────────────────────────── */
-
-.grid-scroll {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    border: 1px solid var(--bs-border-color);
-    border-radius: var(--radius-card);
-    padding: 0.85rem;
-    transition: border-color var(--dur-state) var(--ease-state),
-                background-color var(--dur-state) var(--ease-state);
-}
 
 .job-grid {
     display: grid;
@@ -530,12 +499,13 @@ a {
     text-align: center;
 }
 
-/* "Covering 0:04.84 · About 121 Images", broken at the dot where it can't fit. */
-.trim-kept .dot { white-space: pre; }
-.trim-kept.stacked > span { display: block; }
-.trim-kept.stacked > .dot { display: none; }
-#jm-trim-wrap .trim-fields { position: relative; }
-.kept-ruler { position: absolute; visibility: hidden; white-space: pre; pointer-events: none; }
+.trim-fields { position: relative; }
+.kept-ruler { position: absolute; visibility: hidden; pointer-events: none; }
+
+/* What's kept goes under the two boxes where it doesn't fit between them
+   (renderer.js, fitKept). */
+.trim-fields.kept-under { flex-wrap: wrap; row-gap: 0.35rem; }
+.trim-fields.kept-under .trim-kept { order: 1; flex: 1 0 100%; padding-bottom: 0; }
 
 #jm-trim-wrap > .form-text, .join-clip-trim > .form-text {
     max-width: none;
@@ -623,9 +593,7 @@ a {
 
 .join-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 
-.join-body { flex: 1 1 auto; min-height: 0; display: flex; gap: 1rem; }
-
-.join-scroll { flex: 1 1 auto; min-width: 0; overflow-y: auto; padding-right: 0.25rem; }
+.join-body { flex: 1 1 auto; min-height: 0; display: flex; gap: 0.75rem; }
 
 .join-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
 
@@ -666,6 +634,7 @@ a {
 .join-trim-toggle .material-icons-round { font-size: 16px; }
 
 .join-clip-trim {
+    container-type: inline-size;
     margin-top: 0.6rem;
     padding-top: 0.6rem;
     border-top: 1px solid var(--bs-border-color);
@@ -688,8 +657,8 @@ a {
     flex: 0 0 17rem;
     display: flex;
     flex-direction: column;
-    padding-left: 1rem;
-    border-left: 1px solid var(--bs-border-color);
+    /* Room for a focus ring, which the scrolling would cut off. */
+    padding-left: 0.25rem;
     overflow-y: auto;
 }
 
@@ -712,8 +681,8 @@ a {
 .join-progress-text { margin-top: 0.35rem; font-size: 0.8rem; text-align: left; opacity: 0.75; }
 
 /* While a join runs the list can't change, and looks it. */
-.join-scroll > * { transition: opacity var(--dur-state) var(--ease-state); }
-.join-scroll.is-locked > * { opacity: 0.5; }
+#join-clips { transition: opacity var(--dur-state) var(--ease-state); }
+#join-clips[inert] { opacity: 0.5; }
 
 .join-actions { margin-top: auto; padding-top: 0.9rem; display: flex; gap: 0.5rem; justify-content: flex-end; }
 
@@ -792,6 +761,11 @@ a {
     min-width: 96px;
 }
 
+/* In a narrow clip in Join, two wide pictures still fit side by side. */
+.join-clip-trim .frame-preview img {
+    max-width: min(160px, 50cqw - 0.25rem);
+}
+
 /* Each picture is a button that opens it enlarged. */
 .frame-open {
     position: relative;
@@ -866,8 +840,9 @@ a {
 }
 
 /* The same height for a range and a single frame, so nothing under them moves
-   when switching. The dialog is wider from 992px, and its hint takes one line. */
-#jm-trim-wrap.frames { min-height: 303px; }
+   when switching. The dialog is wider from 992px, where its hint takes one line
+   and what a range covers goes between the boxes. */
+#jm-trim-wrap.frames { min-height: 313px; }
 @media (min-width: 992px) {
     #jm-trim-wrap.frames { min-height: 282px; }
 }
