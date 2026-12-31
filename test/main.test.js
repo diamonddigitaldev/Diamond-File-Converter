@@ -269,13 +269,30 @@ test("conflict: \"File Already Exists\" is asked in the page, and carries the ab
     const renderer = fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8");
 
     assert.ok(!/showMessageBox/.test(main), "no native box: \"File Already Exists\" is asked in the page");
-    assert.match(main, /win\.webContents\.send\(IPC\.CONFLICT_ASK, \{ id, name: path\.basename\(candidatePath\), isDirectory \}\)/,
-        "main asks the page, with the file's name only");
+    assert.match(main, /win\.webContents\.send\(IPC\.CONFLICT_ASK, \{ id, name: path\.basename\(candidatePath\), isDirectory: isFolder\(candidatePath, job\),\s*source: job\.join \? null : path\.basename\(job\.inputPath\) \}\)/,
+        "main asks the page, with the names only");
+    assert.match(renderer, /body: `\$\{name\} already exists\.`,\s*[^]{0,80}?detail: \(isDirectory \? "It's a folder\. " : ""\) \+ \(source \? `You're converting \$\{source\}\.` : "You're joining clips\."\),/,
+        "the prompt says which file it's about");
     assert.match(renderer, /title: "File Already Exists",[\s\S]*?choices: \[\s*\{ value: "cancelAll", label: "Cancel All" \},\s*\{ value: "skip", label: "Skip This File" \},\s*\{ value: "overwrite", label: "Overwrite" \},\s*\{ value: "unique", label: "Save as New" \},\s*\],\s*cancel: "cancelAll",\s*defaultChoice: "unique",\s*applyToAll: true,/,
         "the prompt must offer a whole-run abort as well as a per-file answer, with Save as New the safe default");
     const { applyConflictChoice } = require("../src/core/batches");
     assert.deepEqual(applyConflictChoice("skip"), { action: "skip" },
         "Skip must settle the card as Skipped, which the runner already knows how to do");
+});
+
+test("conflict: the prompt calls it a folder when that's what is there", (t) => {
+    const main = fs.readFileSync(path.join(__dirname, "..", "src", "main.js"), "utf8");
+    const code = /^function isFolder\([\s\S]*?^}/m.exec(main)[0];
+    const isFolder = new Function("fs", "formats", `${code} return isFolder;`)(fs, { producesDirectory: (mode) => mode === "frames" });
+    const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "dfc-folder-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(dir, "clip.mp4"));
+    fs.writeFileSync(path.join(dir, "clip"), "a file");
+    assert.equal(isFolder(path.join(dir, "clip.mp4"), { mode: "video" }), true, "a folder where a video would go");
+    assert.equal(isFolder(path.join(dir, "clip.mp4"), { join: {} }), true, "or a joined one");
+    assert.equal(isFolder(path.join(dir, "clip"), { mode: "frames" }), false, "a file where images would go");
+    assert.equal(isFolder(path.join(dir, "later"), { mode: "frames" }), true, "a folder that isn't made yet");
+    assert.equal(isFolder(path.join(dir, "later.mp4"), { mode: "video" }), false);
 });
 
 test("conflict: Cancel All ends the run, not just the file it was answered on", () => {
@@ -295,12 +312,14 @@ test("conflict: Cancel All ends the run, not just the file it was answered on", 
     assert.match(main, /IPC\.QUEUE_CANCEL_ALL, \(\) => batches\.cancelConversions\(\)\)/);
     assert.match(main, /IPC\.JOIN_RUN, \(_event, spec\) => batches\.run\(spec\.id, spec\.id, \(\) => runSubmittedJoin\(spec\), "join"\)\)/,
         "a join must say it's one, or Convert's Cancel stops it too");
-    assert.match(renderer, /abort: \{ onClick: \(\) => api\.cancelConversions\(\) \}/);
+    assert.match(renderer, /abort: \{ onClick: cancelConversions \}/);
     assert.match(renderer, /\$\("btn-join-cancel"\)\.addEventListener\("click", \(\) => \{ if \(joinRunning\) api\.cancelJob\(joinRunning\); \}\)/);
     assert.match(main, /app\.on\("will-quit", \(event\) => \{\s*if \(!runner \|\| runner\.activeCount === 0\) return;\s*event\.preventDefault\(\);\s*if \(!runner\.closing\) runner\.shutDown\(\)\.then\(\(\) => app\.quit\(\)\);/,
         "quitting stops everything, and waits for it");
-    assert.match(main, /await probe\.probe\(job\.inputPath\);[^]*?if \(batches\.isCancelled\(job\.id\)\) return [^;]+;\s*if \(empty\) return noPicture\(job, empty\);\s*const result = await runJobToCompletion\(job\);/,
+    assert.match(main, /await probe\.probe\(job\.inputPath\);[^]*?if \(batches\.isCancelled\(job\.id\)\) return [^;]+;\s*if \(empty\) return noPicture\(job, empty\);\s*const result = await batches\.queueInTurn\(job\.id, \(\) => runJobToCompletion\(job\)\);/,
         "a file cancelled while it was being probed must not be handed to the runner");
+    assert.match(main, /if \(batches\.isCancelled\(job\.id\)\) return [^;]+;[^;]*?if \(empty\) return refused\(\) \?\? noPicture\(job, empty\);\s*const result = await runJobToCompletion\(job\);/,
+        "nor a join cancelled while its frames were");
     assert.match(renderer, /cancel: "cancelAll",/,
         "Escape must resolve to Cancel All, which is what the checklist promises it does");
     assert.match(main, /CONFLICT_CHOICES\.includes\(answer\?\.choice\) \? answer\.choice : "cancelAll"/,

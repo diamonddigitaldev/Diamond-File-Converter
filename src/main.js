@@ -11,6 +11,7 @@ const { Batches } = require("./core/batches");
 const { buildArgs, readsFrames } = require("./core/ffmpeg-args");
 const { framesAt, readKeptEnds, TIMEOUT_MS } = require("./core/frames");
 const probe = require("./core/probe");
+const { stampOf, clipProblem } = require("./core/clips");
 const paths = require("./core/paths");
 const scan = require("./core/scan");
 const { menuItems } = require("./menu");
@@ -189,24 +190,35 @@ const batches = new Batches({
  * that already has them would mean fifty prompts.
  */
 function resolveConflict(job, candidatePath, look) {
-    return batches.resolveConflict(job, candidatePath, formats.producesDirectory(job.mode), look);
+    return batches.resolveConflict(job, candidatePath, look);
 }
 
 // The prompts the page has been asked and hasn't answered: id -> resolve.
 const conflictAsks = new Map();
 let conflictAskId = 0;
 
+/** Whether what has the name is a folder, or will be when another conversion is still to write it. */
+function isFolder(candidatePath, job) {
+    try {
+        return fs.statSync(candidatePath).isDirectory();
+    } catch (_) {
+        return !job.join && formats.producesDirectory(job.mode);
+    }
+}
+
 /**
- * Ask the page, and resolve with its answer, { choice, all }. With no window
+ * Ask the page about a file and what would write it (no source for a join),
+ * and resolve with its answer, { choice, all }. With no window
  * to ask, or once it closes, the answer is Cancel All: nobody can be asked.
  */
-function askPage(candidatePath, isDirectory) {
+function askPage(candidatePath, job) {
     const win = mainWindow();
     if (!win) return Promise.resolve({ choice: "cancelAll", all: false });
     const id = ++conflictAskId;
     return new Promise((resolve) => {
         conflictAsks.set(id, resolve);
-        win.webContents.send(IPC.CONFLICT_ASK, { id, name: path.basename(candidatePath), isDirectory });
+        win.webContents.send(IPC.CONFLICT_ASK, { id, name: path.basename(candidatePath), isDirectory: isFolder(candidatePath, job),
+            source: job.join ? null : path.basename(job.inputPath) });
     });
 }
 
@@ -317,13 +329,16 @@ async function runSubmittedJob(spec) {
         return { jobId: job.id, status: STATUS.ERROR, error: validation.errors[0] };
     }
 
+    // Read in the cards' order too, or the first card could wait for every other's.
+    await batches.turn(job.id);
     const empty = await readKeptEndsInTurn(job);
 
     // Cancelled while its details were being read: the runner never had it.
     if (batches.isCancelled(job.id)) return { jobId: job.id, status: STATUS.CANCELLED };
     if (empty) return noPicture(job, empty);
 
-    const result = await runJobToCompletion(job);
+    const result = await batches.queueInTurn(job.id, () => runJobToCompletion(job));
+    if (!result) return { jobId: job.id, status: STATUS.CANCELLED };
 
     // Failures are reported on the card and in a toast, not as a blocking
     // dialog. v1 opened one modal per failed file mid-queue, which with a
@@ -354,9 +369,18 @@ async function runSubmittedJoin(spec) {
         return { jobId: job.id, status: STATUS.ERROR, error: validation.errors[0] };
     }
 
+    const refused = () => {
+        const problem = clipProblem(job.join.clips);
+        if (problem) kit.log.error(`Join refused: ${problem}`);
+        return problem && { jobId: job.id, status: STATUS.ERROR, error: problem };
+    };
+    const already = refused();
+    if (already) return already;
+
     const empty = await readKeptEndsInTurn(job);
     if (batches.isCancelled(job.id)) return { jobId: job.id, status: STATUS.CANCELLED };
-    if (empty) return noPicture(job, empty);
+    // A clip that has changed since can have lost the trim's picture.
+    if (empty) return refused() ?? noPicture(job, empty);
 
     const result = await runJobToCompletion(job);
     if (result.status === STATUS.ERROR) {
@@ -378,7 +402,11 @@ kit.ipc.handle(IPC.QUEUE_SET_CONCURRENCY, (_event, n) => {
     kit.settings.set({ concurrency: n });
 });
 
-kit.ipc.handle(IPC.PROBE_FILE, (_event, filePath) => probe.probe(filePath));
+// The stamp is from before it's read, so a change meanwhile is seen as one.
+kit.ipc.handle(IPC.PROBE_FILE, async (_event, filePath) => {
+    const stamp = await stampOf(filePath);
+    return { ...await probe.probe(filePath), stamp };
+});
 
 kit.ipc.handle(IPC.FS_SCAN, (_event, inputPaths, options) => scan.scanPaths(inputPaths ?? [], options ?? {}));
 

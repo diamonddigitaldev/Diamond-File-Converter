@@ -907,7 +907,7 @@ a {
     border: none;
     background: none;
     font-size: 0.78rem;
-    color: var(--bs-warning);
+    color: var(--bs-warning-text-emphasis);
     text-align: left;
     cursor: pointer;
 }

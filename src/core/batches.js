@@ -35,8 +35,8 @@ class Batches {
     /**
      * @param {object} options
      * @param {(jobId: string) => void} options.cancelInRunner Stops a job the runner has, running or queued.
-     * @param {(candidatePath: string, isDirectory: boolean) => Promise<{choice: string, all: boolean}>} options.ask
-     *        Asks the person about an output that already exists.
+     * @param {(candidatePath: string, job: object) => Promise<{choice: string, all: boolean}>} options.ask
+     *        Asks the person about an output that already exists, and the job that would write it.
      */
     constructor({ cancelInRunner, ask }) {
         this.cancelInRunner = cancelInRunner;
@@ -58,19 +58,49 @@ class Batches {
     async run(batchId, jobId, work, kind = "conversion") {
         let batch = this.byId.get(batchId);
         if (!batch) {
-            batch = { id: batchId, jobs: new Set(), cancelled: new Set(), choices: { file: null, result: null }, kind, startedAt: performance.now() };
+            batch = { id: batchId, jobs: new Set(), cancelled: new Set(), choices: { file: null, result: null }, kind, startedAt: performance.now(),
+                turns: new Map(), lastTurn: Promise.resolve() };
             this.byId.set(batchId, batch);
         }
         batch.jobs.add(jobId);
         this.byJob.set(jobId, batch);
+        const before = batch.lastTurn;
+        let take;
+        const taken = new Promise((resolve) => { take = resolve; });
+        batch.turns.set(jobId, { before, taken, take });
+        batch.lastTurn = before.then(() => taken);
         try {
             return await work();
         } finally {
+            take();
+            batch.turns.delete(jobId);
             batch.jobs.delete(jobId);
             batch.cancelled.delete(jobId);
             this.byJob.delete(jobId);
             if (batch.jobs.size === 0) this.byId.delete(batch.id);
         }
+    }
+
+    /** Resolves once every earlier job of the batch is with the runner, or never will be. */
+    turn(jobId) {
+        const { before, taken } = this.byJob.get(jobId).turns.get(jobId);
+        // Cancelling a job takes its turn, so it needn't wait to be told.
+        return Promise.race([before, taken]);
+    }
+
+    /**
+     * Hand a job to the runner once every earlier one of its batch has been, or
+     * won't be. Their details are read at once and arrive in any order, and of
+     * two files with one output name, the later card is the one that's asked about.
+     * @param {() => Promise<object>} queue Puts it in the runner's queue, and resolves once it has settled.
+     * @returns {Promise<object | null>} What it settled as, or null when it was cancelled first.
+     */
+    async queueInTurn(jobId, queue) {
+        await this.turn(jobId);
+        if (this.isCancelled(jobId)) return null;
+        const settled = queue();
+        this.byJob.get(jobId).turns.get(jobId).take();
+        return settled;
     }
 
     /**
@@ -92,6 +122,8 @@ class Batches {
         const batch = this.byJob.get(jobId);
         if (!batch) return false;
         batch.cancelled.add(jobId);
+        // The cards after it needn't wait for its details.
+        batch.turns.get(jobId).take();
         this.cancelInRunner(jobId);
         return true;
     }
@@ -113,13 +145,13 @@ class Batches {
      * @param {() => null | "file" | "result"} [look] What is there now: nothing,
      *        a file that was there before, or another job's result.
      */
-    resolveConflict(job, candidatePath, isDirectory, look = () => "file") {
-        const mine = this.promptChain.then(() => this._prompt(job, candidatePath, isDirectory, look));
+    resolveConflict(job, candidatePath, look = () => "file") {
+        const mine = this.promptChain.then(() => this._prompt(job, candidatePath, look));
         this.promptChain = mine.then(() => {}, () => {});
         return mine;
     }
 
-    async _prompt(job, candidatePath, isDirectory, look) {
+    async _prompt(job, candidatePath, look) {
         // Cancel All marks every job of the batch, so a prompt chained behind
         // the one it was answered on is never shown. Six colliding files once
         // meant six presses of a button labelled All.
@@ -142,7 +174,7 @@ class Batches {
         const forAll = batch?.choices[there];
         if (forAll) return applyConflictChoice(forAll);
 
-        const { choice, all } = await this.ask(candidatePath, isDirectory);
+        const { choice, all } = await this.ask(candidatePath, job);
 
         // Escape and dismissing the prompt arrive as Cancel All too.
         if (choice === "cancelAll") {

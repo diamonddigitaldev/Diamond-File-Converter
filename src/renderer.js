@@ -236,7 +236,8 @@ function reportIngest({ added, skipped, duplicates, truncated, found }) {
     } else if (added === 0 && skipped.length > 0 && duplicates === 0) {
         message = "No supported media found there.";
     } else {
-        message = `${clauses.join(", ")}.`;
+        const sentence = `${clauses.join(", ")}.`;
+        message = sentence[0].toUpperCase() + sentence.slice(1);
     }
 
     kit.ui.toast(message, {
@@ -1699,6 +1700,8 @@ async function convertJobs(wanted, { fromBar = false } = {}) {
     // However it ends: a batch that threw would otherwise leave Restart Now
     // asking about a conversion that isn't running.
     const batch = generateId();
+    const run = { cancel: null };
+    underWay.add(run);
     let results;
     try {
         results = await Promise.all(runnable.map(async (job) => {
@@ -1711,13 +1714,24 @@ async function convertJobs(wanted, { fromBar = false } = {}) {
         }));
     } finally {
         if (fromBar) converting = false;
+        underWay.delete(run);
         // Cards came or went while it ran: the run no longer describes the list.
         if (inFlight.size === 0 && orderedIds().join() !== runListed) lastRun = [];
         // Not render(): rebuilding the grid would take the focus from another card.
         renderFrame();
         renderActionBar();
     }
-    announce(results);
+    announce(results, run.cancel);
+}
+
+// The runs that haven't ended: { cancel }, the press of the bar's Cancel that reached it, if one did.
+const underWay = new Set();
+
+/** The bar's Cancel. However many runs it stops, it's said once. */
+function cancelConversions() {
+    const press = { said: false };
+    for (const run of underWay) run.cancel ??= press;
+    api.cancelConversions();
 }
 
 function applyResult(job, result) {
@@ -1731,7 +1745,7 @@ function applyResult(job, result) {
     updateCard(job);
 }
 
-function announce(results) {
+function announce(results, cancel = null) {
     const failed = results.filter(r => r.status === "error");
     const done = results.filter(r => r.status === "done").length;
     const skipped = results.filter(r => r.status === "skipped").length;
@@ -1748,7 +1762,8 @@ function announce(results) {
         const also = skipped > 0 ? `, ${kit.format.groupDigits(skipped)} skipped` : "";
         kit.ui.toast(`${kit.format.countOf(done, "file")} converted${also}.`, { type: "success" });
     } else if (failed.length === 0 && cancelled > 0) {
-        kit.ui.toast("Conversion cancelled.");
+        if (!cancel?.said) kit.ui.toast("Conversion cancelled.");
+        if (cancel) cancel.said = true;
     } else if (failed.length === 0 && skipped > 0) {
         kit.ui.toast(`${kit.format.countOf(skipped, "file")} skipped.`);
     }
@@ -1841,7 +1856,7 @@ async function addJoinClips(filePaths) {
     // answered, so unlike the grid — where metadata only enriches a card that
     // is already useful — Join genuinely waits on it.
     await Promise.all(added.map(async (clip) => {
-        clip.meta = await api.probeFile(clip.filePath);
+        ({ stamp: clip.stamp, ...clip.meta } = await api.probeFile(clip.filePath));
     }));
     renderJoin();
     return added.length;
@@ -2266,6 +2281,7 @@ async function runJoin() {
             fps: clip.meta?.video?.fps ?? null,
             tickRate: clip.meta?.video?.tickRate ?? null,
             sampleRate: clip.meta?.audio?.sampleRate ?? null,
+            stamp: clip.stamp,
         })),
         targetExt: $("join-format").value,
         output: { dir: $("join-dir").value, nameTemplate: $("join-name").value.trim() },
@@ -2474,7 +2490,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     actionBar = kit.ui.actionBar({
         run: { label: "Convert", onClick: startConversion },
-        abort: { onClick: () => api.cancelConversions() },
+        abort: { onClick: cancelConversions },
         clear: {
             onClick: () => {
                 jobs = [];
@@ -2607,11 +2623,12 @@ kitApi.onFilesOpened((filePaths) => {
 // the kit (kit.ui.confirm()'s batch form), one at a time. Escape, the backdrop
 // and the close button mean Cancel All, as v1's box did; Save as New is the
 // safe answer, and takes the focus.
-api.onConflictAsk(async ({ id, name, isDirectory }) => {
+api.onConflictAsk(async ({ id, name, isDirectory, source }) => {
     const answer = await kit.ui.confirm({
         title: "File Already Exists",
         body: `${name} already exists.`,
-        detail: `${isDirectory ? "A folder" : "A file"} with this name is already in the destination.`,
+        // Overwrite replaces a folder with everything in it.
+        detail: (isDirectory ? "It's a folder. " : "") + (source ? `You're converting ${source}.` : "You're joining clips."),
         icon: "file_copy",
         choices: [
             { value: "cancelAll", label: "Cancel All" },

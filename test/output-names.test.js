@@ -16,7 +16,6 @@ const path = require("path");
 const { Batches } = require("../src/core/batches");
 const { JobRunner } = require("../src/core/runner");
 const { createJob, createJoinJob, CONFLICT, STATUS } = require("../src/core/job");
-const formats = require("../src/core/formats");
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -35,8 +34,7 @@ function harness(t, { concurrency = 4 } = {}) {
     });
     const runner = new JobRunner({
         concurrency,
-        conflictResolver: (job, candidate, look) =>
-            batches.resolveConflict(job, candidate, formats.producesDirectory(job.mode), look),
+        conflictResolver: (job, candidate, look) => batches.resolveConflict(job, candidate, look),
         spawn: (_ffmpeg, args) => {
             const source = path.basename(args[args.indexOf("-i") + 1]);
             const target = args[args.length - 1];
@@ -82,7 +80,11 @@ function harness(t, { concurrency = 4 } = {}) {
 
     /** Join two files into `name`.mp4. The first one's name is its id. */
     function join(source, name) {
-        const clips = [source, "second.mov"].map((file) => ({ inputPath: path.join(dir, file), duration: 1 }));
+        const clips = [source, "second.mov"].map((file) => {
+            const inputPath = path.join(dir, file);
+            fs.writeFileSync(inputPath, file);
+            return { inputPath, duration: 1, stamp: fs.statSync(inputPath) };
+        });
         run(source, source, () => createJoinJob({
             id: source, clips, targetExt: "mp4", output: { dir, nameTemplate: name },
         }), "join");
@@ -505,6 +507,28 @@ test("names: a join and a conversion with the same output name are both kept", a
     assert.equal(h.read("clip.mp4"), "all of clip.mov");
     assert.equal(h.results["first.mov"].name, "clip (1).mp4");
     assert.match(h.read("clip (1).mp4"), /^all of /);
+});
+
+test("names: a join that waits to replace a file is kept, whatever happens to its clips meanwhile", async (t) => {
+    // Its clip is the file being replaced, which the conversion changes, or it's deleted.
+    for (const [name, meanwhile] of [["clip.mp4", () => {}], ["first.mov", (h) => fs.rmSync(path.join(h.dir, "first.mov"))]]) {
+        const h = harness(t);
+        h.convert("clip.mov", "bar", { onConflict: CONFLICT.OVERWRITE });
+        await settle();
+        h.join(name, "clip");
+        await settle();
+        h.asked[0].answer("overwrite");
+        await settle();
+        h.children.get(name).succeed();
+        await settle();
+        assert.equal(h.results[name], undefined, `${name}: it waits`);
+        meanwhile(h);
+        h.children.get("clip.mov").succeed();
+        await settle();
+        assert.equal(h.results[name].status, STATUS.DONE, name);
+        assert.match(h.read("clip.mp4"), /^all of (?!clip\.mov)/, name);
+        assert.deepEqual(h.leftovers(), [], name);
+    }
 });
 
 test("names: a conversion started while a join writes the same name is asked about", async (t) => {

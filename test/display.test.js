@@ -853,9 +853,9 @@ function convertHarness(statuses) {
     const format = require("@diamonddigitaldev/electron-kit/format");
     const parts = {};
     const cards = {};
-    const calls = { sent: [], cancelled: [], cancelledAll: 0 };
+    const calls = { sent: [], cancelled: [], cancelledAll: 0, toasts: [] };
     const context = vm.createContext({
-        display: d, kit: { format, ui: { toast() {} } }, sent: new Map(), probes: new Map(), calls,
+        display: d, kit: { format, ui: { toast: (text) => calls.toasts.push(text) } }, sent: new Map(), probes: new Map(), calls,
         FRAME_CONFIRM_THRESHOLD: 1000, FORMATS: { aliases: {}, conversionMap: { wav: { type: "audio" } } },
         p: path.posix, statuses,
         $: (id) => (parts[id] ??= new FakeElement()),
@@ -878,18 +878,20 @@ function convertHarness(statuses) {
             },
             probeFile: (file) => new Promise((done, fail) => probes.set(file, { done, fail })),
             cancelJob: (id) => calls.cancelled.push(id),
+            cancelConversions: () => { calls.cancelledAll++; },
             onJobProgress: (heard) => { main.progress = heard; },
             onJobStatus: (heard) => { main.status = heard; },
         };
         const orderedIds = () => jobs.map((j) => j.id);
         const samePath = (a, b) => a === b, generateId = () => "new" + made++;
         const frameCountOf = () => 0, withMirrorRoot = () => ({});
-        const lockBulkControls = () => {}, announce = () => {};
+        const lockBulkControls = () => {};
         const updateCard = (job) => { if (jobs.includes(job)) renderCardActions(cardOf(job.id), job); renderActionBar(); };
         const render = () => { renderFrame(); for (const job of jobs) renderCardActions(cardOf(job.id), job); renderActionBar(); };
         ${["addFiles", "probeNewJobs", "removeJobs", "reopenJob", "renderFrame", "renderCardActions", "makeAction", "renderActionBar",
-            "startConversion", "convertJobs", "applyResult"].map(fn).join("\n")}
+            "startConversion", "convertJobs", "cancelConversions", "applyResult", "announce", "reportIngest"].map(fn).join("\n")}
         ${line("const findJob = ")}
+        ${line("const underWay = ")}
         ${["onJobProgress", "onJobStatus"].map(handler).join("\n")}
         render();
     `, context);
@@ -1023,6 +1025,36 @@ test("convert: a card's run and the bar's overlap, and no file is sent twice", a
     assert.equal(h.bar().summary, "3 Files Converted");
     assert.equal(h.bar().percent, 100);
     assert.equal(h.bar().canClear, true);
+});
+
+test("convert: cancelling several cards together says so once", async () => {
+    const h = convertHarness(["pending", "pending", "pending", "pending"]);
+    for (const id of ["0", "1", "2"]) h.press(id, "Convert");
+    h.do("cancelConversions();");
+    assert.equal(h.calls.cancelledAll, 1);
+    // Pressed again before they've stopped, it's still said once.
+    await h.end("0", "cancelled");
+    h.do("cancelConversions();");
+    await h.end("1", "cancelled");
+    await h.end("2", "cancelled");
+    assert.deepEqual(h.calls.toasts, ["Conversion cancelled."]);
+
+    // The next one is said again, by the bar's Cancel or by a card's own.
+    h.press("3", "Convert");
+    await h.end("3", "cancelled");
+    assert.equal(h.calls.toasts.length, 2);
+});
+
+test("ingest: the message about what was added starts with a capital", () => {
+    const h = convertHarness([]);
+    const say = (what) => {
+        h.do(`reportIngest(${JSON.stringify({ added: 0, skipped: [], duplicates: 0, truncated: false, found: 0, ...what })})`);
+        return h.calls.toasts.at(-1);
+    };
+    const skipped = [{ path: "notes.txt", reason: "unsupported" }];
+    assert.equal(say({ skipped, duplicates: 1 }), "Skipped 1, 1 already in the list.");
+    assert.equal(say({ added: 2, skipped }), "Added 2 files, skipped 1.");
+    assert.equal(say({ truncated: true, found: 5000 }), "Stopped at 5,000 files because the folder is very large.");
 });
 
 test("convert: a join on its own doesn't turn the bar's button into Cancel", () => {

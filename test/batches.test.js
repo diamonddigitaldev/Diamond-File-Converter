@@ -27,13 +27,13 @@ function overlapping(t, { concurrency = 4 } = {}) {
 
     const batches = new Batches({
         cancelInRunner: (id) => runner.cancel(id),
-        ask: (candidate) => new Promise((resolve) => {
-            asked.push({ name: path.basename(candidate, ".mp4"), answer: (choice, all = false) => resolve({ choice, all }) });
+        ask: (candidate, job) => new Promise((resolve) => {
+            asked.push({ job: job.id, name: path.basename(candidate, ".mp4"), answer: (choice, all = false) => resolve({ choice, all }) });
         }),
     });
     const runner = new JobRunner({
         concurrency,
-        conflictResolver: (job, candidate) => batches.resolveConflict(job, candidate, false),
+        conflictResolver: (job, candidate) => batches.resolveConflict(job, candidate),
         spawn: (_ffmpeg, args) => {
             const child = new EventEmitter();
             child.stdout = child.stderr = { setEncoding() {}, on() {} };
@@ -75,6 +75,7 @@ test("batches: an answer for all the files of one run isn't given to a card star
     h.asked[0].answer("overwrite", true);
     await settle();
     assert.deepEqual(h.asked.map((p) => p.name), ["a"], "b takes a's answer");
+    assert.equal(h.asked[0].job, "a", "the prompt is told which job it's for");
     assert.ok(h.children.has("b"));
 
     h.submit("card", "its own");

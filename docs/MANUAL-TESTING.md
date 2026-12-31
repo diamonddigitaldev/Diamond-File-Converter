@@ -2889,32 +2889,32 @@ Two things Will found on beta.7:
   greyed out and locked until it ends, however it ends. A file dropped on Join
   during a run isn't added: a toast says to wait for the join to finish.
 
-> **Status: not yet run by hand.** Driven once in the running app on
-> 2026-10-16 (two clips needing a re-encode: the label read "Joining 48%",
-> left-aligned; the list was inert and greyed, the side's fields disabled, a
-> click on Remove did nothing; all of it came back after the join, with the
-> first row's Move Up still disabled).
+> **Status: passed on Windows, 2026-12-31,** in a packaged build, by screen control.
+> The step not ticked is still to do. Driven once in the running app on 2026-10-16
+> (two clips needing a re-encode: the label read "Joining 48%", left-aligned; the list
+> was inert and greyed, the side's fields disabled, a click on Remove did nothing; all
+> of it came back after the join, with the first row's Move Up still disabled).
 
 ### Joining XX%
 
-- [ ] In Join, add two videos of different sizes (so they re-encode, which
+- [x] In Join, add two videos of different sizes (so they re-encode, which
       takes long enough to watch), choose a folder, press **Join**. Under the
       bar, on the left, it reads **Joining 0%** and counts up to the end.
-- [ ] When the join ends, the bar and its text go away.
+- [x] When the join ends, the bar and its text go away.
 
 ### Locked while joining
 
-- [ ] Open one clip's **Trim**, then press **Join**. While it runs, the list
+- [x] Open one clip's **Trim**, then press **Join**. While it runs, the list
       is greyed out: Trim, the slider, Start and End, Move Up and Down, Remove
       and **Add More** do nothing, and Tab doesn't reach them.
-- [ ] **Join into**, **File name** and **Browse** are greyed out and can't be
+- [x] **Join into**, **File name** and **Browse** are greyed out and can't be
       changed. **Clear** is disabled; **Cancel** works.
 - [ ] Drop a file on Join while it runs: it isn't added, and a toast says to
       wait for the join to finish.
-- [ ] When it finishes, everything works again, and the first clip's Move Up
+- [x] When it finishes, everything works again, and the first clip's Move Up
       and the last clip's Move Down are still disabled.
-- [ ] Do it again and press **Cancel**: everything unlocks the same way.
-- [ ] Look at it in both light and dark themes.
+- [x] Do it again and press **Cancel**: everything unlocks the same way.
+- [x] Look at it in both light and dark themes.
 
 ## Join's long list still scrolls while it joins (2026-10-23)
 
@@ -2926,27 +2926,27 @@ One thing Will found on beta.8:
   be looked at until the join ended. Now only the clips and **Add More** are
   locked and greyed; the list around them scrolls as normal.
 
-> **Status: not yet run by hand.** Driven once in the running app on
-> 2026-10-23 (14 clips, so the list overflows; the lock simulated by setting
-> the running state): the mouse wheel and a click in the scrollbar's track both
-> scrolled the locked list, the clips and Add More stayed inert and at half
-> opacity, a forced click on a clip's Remove did nothing, and everything came
-> back at full opacity afterwards.
+> **Status: passed on Windows, 2026-12-31,** in a packaged build, by screen control.
+> Driven once in the running app on 2026-10-23 (14 clips, so the list overflows; the
+> lock simulated by setting the running state): the mouse wheel and a click in the
+> scrollbar's track both scrolled the locked list, the clips and Add More stayed inert
+> and at half opacity, a forced click on a clip's Remove did nothing, and everything
+> came back at full opacity afterwards.
 
 ### Scrolling while locked
 
-- [ ] In Join, add enough clips that the list needs a scrollbar (a dozen short
+- [x] In Join, add enough clips that the list needs a scrollbar (a dozen short
       videos is plenty), choose a folder, and press **Join** with clips that
       need a re-encode (different sizes), so it runs long enough to try this.
-- [ ] While it runs, scroll the list with the **mouse wheel**, by **dragging the
+- [x] While it runs, scroll the list with the **mouse wheel**, by **dragging the
       scrollbar** and by clicking in its track. All three work.
-- [ ] The clips and **Add More** are still greyed out and locked: Trim, Move Up
+- [x] The clips and **Add More** are still greyed out and locked: Trim, Move Up
       and Down, Remove and Add More do nothing, and Tab doesn't reach them.
-- [ ] **Join into**, **File name** and **Browse** are still greyed out;
+- [x] **Join into**, **File name** and **Browse** are still greyed out;
       **Clear** is disabled; **Cancel** works.
-- [ ] When the join ends, everything is back at full strength and you are
+- [x] When the join ends, everything is back at full strength and you are
       still where you scrolled to.
-- [ ] Look at it in both light and dark themes.
+- [x] Look at it in both light and dark themes.
 
 ## Convert says how many selected cards it will run (2026-12-04)
 
@@ -2963,39 +2963,39 @@ Will asked for this alongside the same change in Dropgate ("Upload 2 Selected"):
 - **The bar's progress and "Converting N files…" describe the run,** not every
   card in the list, so converting two of four ends at 100%.
 
-> **Status: not yet run by hand.** Driven once in the running app on 2026-12-04,
-> with #90's change put into DFC's installed kit by hand: four WAVs to MP3,
-> two ticked, the button read Convert 1 Selected then Convert 2 Selected,
-> only those two converted and only their MP3s were written, the bar ended
-> full, the two converted cards still selected read Convert Selected
-> (disabled), Deselect gave Convert, and Ctrl+A gave Convert 2 Selected.
+> **Status: passed on Windows, 2026-12-31,** in a packaged build, by screen control.
+> Driven once in the running app on 2026-12-04, with #90's change put into DFC's
+> installed kit by hand: four WAVs to MP3, two ticked, the button read Convert 1
+> Selected then Convert 2 Selected, only those two converted and only their MP3s were
+> written, the bar ended full, the two converted cards still selected read Convert
+> Selected (disabled), Deselect gave Convert, and Ctrl+A gave Convert 2 Selected.
 
 ### Convert with cards selected
 
-- [ ] Add four files and choose a format for all of them in the bulk bar. The
+- [x] Add four files and choose a format for all of them in the bulk bar. The
       button says **Convert**.
-- [ ] Tick one card. The button says **Convert 1 Selected**, and the bulk bar
+- [x] Tick one card. The button says **Convert 1 Selected**, and the bulk bar
       says **Convert selected to**.
-- [ ] Tick another. The button says **Convert 2 Selected**. Shift-click and
+- [x] Tick another. The button says **Convert 2 Selected**. Shift-click and
       Ctrl+A change the count the same way.
-- [ ] Press it. Only the two selected cards convert; the other two stay
+- [x] Press it. Only the two selected cards convert; the other two stay
       **Ready**, and only two new files are written. The bar ends full and
       the summary says 2 Files Converted.
-- [ ] With the two converted cards still selected, the button says **Convert
+- [x] With the two converted cards still selected, the button says **Convert
       Selected** and is disabled.
-- [ ] Press **Deselect**. The button says **Convert** again, and pressing it
+- [x] Press **Deselect**. The button says **Convert** again, and pressing it
       converts the two left. The bar starts at **Converting 2 files…**, not at
       the first run's outcome.
-- [ ] Select a converted card and a card with no format: the button says
+- [x] Select a converted card and a card with no format: the button says
       **Convert Selected**, disabled. Add a Ready card to the selection: it
       says **Convert 1 Selected**.
-- [ ] While a conversion runs, the button is **Cancel**, as before.
-- [ ] Remove a card while it converts. The bar still counts it until the run
+- [x] While a conversion runs, the button is **Cancel**, as before.
+- [x] Remove a card while it converts. The bar still counts it until the run
       ends.
-- [ ] After a run, add another file. The bar drops back from full.
-- [ ] The button grows and shrinks with its words without pushing anything
+- [x] After a run, add another file. The bar drops back from full.
+- [x] The button grows and shrinks with its words without pushing anything
       off the bar, at the window's smallest size too.
-- [ ] Look at it in both light and dark themes.
+- [x] Look at it in both light and dark themes.
 
 ## electron-kit 0.1.0-beta.16 and electron-store 12 (2026-12-28)
 
@@ -3014,25 +3014,28 @@ What changes in the app:
   uninstaller can remove settings and logs.
 - **Settings are read by electron-store 12,** from the same file.
 
+> **Status: passed on Windows, 2026-12-31,** in a packaged build, by screen control.
+> The steps not ticked are for the release.
+
 ### Settings carried over
 
 - [ ] Before updating, change a few settings: collapse the rail, turn off
       Include subfolders, pick an update channel, and resize the window.
 - [ ] Update to this version. Every one of them is as you left it.
-- [ ] Change one, close the app and open it again. The change is kept.
+- [x] Change one, close the app and open it again. The change is kept.
 
 ### Scrollbars
 
-- [ ] In Convert, add enough files that the grid scrolls. The scrollbar is
+- [x] In Convert, add enough files that the grid scrolls. The scrollbar is
       clear of the cards.
-- [ ] The same in Join's list, in Advanced Options, and in its command preview.
-- [ ] Look at each in both light and dark themes.
+- [x] The same in Join's list, in Advanced Options, and in its command preview.
+- [x] Look at each in both light and dark themes.
 
 ### The packaged app
 
-- [ ] F12 and Ctrl+Shift+I do nothing, and the Menu has no Toggle Developer
+- [x] F12 and Ctrl+Shift+I do nothing, and the Menu has no Toggle Developer
       Tools.
-- [ ] Convert a file and join two clips. Both work as before.
+- [x] Convert a file and join two clips. Both work as before.
 
 ## Each card converts on its own (2026-12-28)
 
@@ -3047,64 +3050,66 @@ What changes in the app:
   room, its buttons wrap onto a line of their own.
 - **On Linux, Cancel stops at once.** FFmpeg used to finish what it had in hand.
 
-> **Status: not yet run by hand.** Driven in the running app on 2026-12-28,
-> under Linux with no screen: one card converted, another cancelled while
-> queued, the bar's Convert beside a card's own, Retry, every card removed
-> during a run, and the bulk bar at 880x600 and at 200% text.
+> **Status: passed on Windows, 2026-12-31,** in a packaged build, by screen control.
+> The step on the light and dark themes failed there on the image count's colour, and
+> passed in the running app once fixed. Driven in the running app on 2026-12-28, under
+> Linux with no screen: one card converted, another cancelled while queued, the bar's
+> Convert beside a card's own, Retry, every card removed during a run, and the bulk
+> bar at 880x600 and at 200% text.
 
 ### One card
 
-- [ ] Add three files. Each card's **Convert** is greyed out until it has a
+- [x] Add three files. Each card's **Convert** is greyed out until it has a
       format.
-- [ ] Choose a format for all. Press **Convert** on the second card. Only that
+- [x] Choose a format for all. Press **Convert** on the second card. Only that
       file converts, and only its output is written.
-- [ ] While it converts, the card says **Converting** with a percentage and
+- [x] While it converts, the card says **Converting** with a percentage and
       offers **Cancel**. The bar says **Converting 1 file…**.
-- [ ] It ends at **Converted**, with **Show in Folder** and **Convert Again**.
-- [ ] **Convert Again** sends it back to Ready, with its **Convert** button.
-- [ ] Press **Convert** on a long video, then **Cancel** on its card. It says
+- [x] It ends at **Converted**, with **Show in Folder** and **Convert Again**.
+- [x] **Convert Again** sends it back to Ready, with its **Convert** button.
+- [x] Press **Convert** on a long video, then **Cancel** on its card. It says
       **Cancelled**, and no part-written file is left behind.
-- [ ] Press **Retry**. The card is Ready again and nothing starts until you
+- [x] Press **Retry**. The card is Ready again and nothing starts until you
       press **Convert**.
-- [ ] Convert a file that can't be read, such as a text file renamed to .mp4.
+- [x] Convert a file that can't be read, such as a text file renamed to .mp4.
       It says **Failed:** and why, and offers **Retry**.
-- [ ] With the keyboard: Tab to a card's **Convert** and press Enter. The focus
+- [x] With the keyboard: Tab to a card's **Convert** and press Enter. The focus
       is on its **Cancel**; Enter cancels it.
 
 ### Cards and the bar together
 
-- [ ] Press **Convert** on one long video's card after another until one says
+- [x] Press **Convert** on one long video's card after another until one says
       **Queued.** (how many run at once depends on the processor). Cancel the
       queued one: the others carry on.
-- [ ] While a card converts, the bar still says **Convert**. Press it. The rest
+- [x] While a card converts, the bar still says **Convert**. Press it. The rest
       convert too, the one under way isn't started again, and each output is
       written once.
-- [ ] Select the converting card and a Ready one. The bar says **Convert 1
+- [x] Select the converting card and a Ready one. The bar says **Convert 1
       Selected**.
-- [ ] While the bar's run is on, its button is **Cancel**, and it stops
+- [x] While the bar's run is on, its button is **Cancel**, and it stops
       every conversion, the card started on its own included.
-- [ ] Remove every card while files convert. The bar stays, with **Cancel**,
+- [x] Remove every card while files convert. The bar stays, with **Cancel**,
       and goes once they've ended. Do it again and press Cancel: they stop.
-- [ ] Remove a card while it converts and add the same file again. Its card
+- [x] Remove a card while it converts and add the same file again. Its card
       comes back, still converting, with **Cancel**.
 
 ### File Already Exists
 
-- [ ] With **If it already exists** left at asking, convert two files whose
+- [x] With **If it already exists** left at asking, convert two files whose
       outputs exist with the bar, and apply **Overwrite** to all. Before they end,
       convert a third such file from its card. It asks again.
-- [ ] Start a long conversion from its card, then convert a file whose output
+- [x] Start a long conversion from its card, then convert a file whose output
       exists from another card. Press **Cancel All**, or Escape. Only that file
       is cancelled.
 
 ### The bulk bar
 
-- [ ] Shrink the window as far as it goes and select two cards. **2 selected**,
+- [x] Shrink the window as far as it goes and select two cards. **2 selected**,
       **Convert selected to** and **Bulk Edit** are each on one line, and the
       bar is one line high.
-- [ ] Select files with no format in common. The note fits, and the buttons go
+- [x] Select files with no format in common. The note fits, and the buttons go
       onto a line of their own if they need to.
-- [ ] Look at the cards and both bars in light and dark themes.
+- [x] Look at the cards and both bars in light and dark themes.
 
 ## Files with the same output name, and Cancel in Convert and Join (2026-12-28)
 
@@ -3122,36 +3127,38 @@ What changes in the app:
 - **Cancel in Convert no longer stops a join.** Join has its own Cancel. Closing
   the app still stops both.
 
-> **Status: not yet run by hand.**
+> **Status: passed on Windows, 2026-12-31,** in a packaged build, by screen control.
+> The **Overwrite** step failed there on which card asks, and passed in the running
+> app once fixed.
 
 You need two long videos with the same name and different types, such as
 `clip.mov` and `clip.avi`, in one folder with no `clip.mp4`.
 
 ### The same output name
 
-- [ ] Add both, choose MP4 for all and press **Convert**. **File Already
+- [x] Add both, choose MP4 for all and press **Convert**. **File Already
       Exists** asks about `clip.mp4` once. Choose **Save as New**. Both end at
       **Converted**, and `clip.mp4` and `clip (1).mp4` both play, one from each
       video.
-- [ ] Delete the two MP4s. Press **Convert** on one card, then on the other.
+- [x] Delete the two MP4s. Press **Convert** on one card, then on the other.
       It asks. Choose **Save as New**, then cancel the second card. The first
       carries on, and only `clip.mp4` is left.
-- [ ] Delete it. Set **If it already exists** to Overwrite for both, then
+- [x] Delete it. Set **If it already exists** to Overwrite for both, then
       convert them together. It still asks.
-- [ ] Convert both again and choose **Overwrite** this time. Both end at
+- [x] Convert both again and choose **Overwrite** this time. Both end at
       **Converted**, and `clip.mp4` is the second video.
-- [ ] Start a join named `clip` as MP4 into the same folder. While it runs,
+- [x] Start a join named `clip` as MP4 into the same folder. While it runs,
       convert `clip.mov` to MP4. It asks.
 
 ### Cancel in Convert and in Join
 
-- [ ] Start a long join. In Convert, with cards ready, the bar's button still
+- [x] Start a long join. In Convert, with cards ready, the bar's button still
       says **Convert**.
-- [ ] Press it, then press **Cancel**. The conversions stop and the join
+- [x] Press it, then press **Cancel**. The conversions stop and the join
       carries on.
-- [ ] Convert again, and press **Cancel** in Join. The join stops and the
+- [x] Convert again, and press **Cancel** in Join. The join stops and the
       conversions carry on.
-- [ ] Start both and close the app. In Task Manager, no FFmpeg is left running.
+- [x] Start both and close the app. In Task Manager, no FFmpeg is left running.
 
 ## Trim frames enlarge, and cut on the exact frame (2026-12-28)
 
@@ -3168,82 +3175,83 @@ What changes in the app:
   picture with Previous and Next frame buttons.
 - Times keep two decimals (`0:04.40`), and a card shows its trim exactly.
 
-> **Status: checked in the app on Linux with no window. Not yet run by hand on
-> Windows.**
+> **Status: passed on Windows, 2026-12-31,** in a packaged build, by screen control.
+> The step on the light and dark themes failed there on the image count's colour, and
+> passed in the running app once fixed. The step not ticked is still to do.
 
 You need a video of a minute or so with sound, a phone or screen recording, and
 a 4K video.
 
 ### The enlarged frame
 
-- [ ] Set the video to MKV, open Advanced Options and set a trim. Press the
+- [x] Set the video to MKV, open Advanced Options and set a trim. Press the
       First frame picture. It opens large, with the same frame.
-- [ ] Press → and ←. It moves one frame each time, and the time follows. Hold
+- [x] Press → and ←. It moves one frame each time, and the time follows. Hold
       Shift: it moves a second.
 - [ ] Hold → for a few seconds, then let go. It stops soon after.
-- [ ] Press **Last Frame**, or take hold of the other handle. The last frame
+- [x] Press **Last Frame**, or take hold of the other handle. The last frame
       shows.
-- [ ] Type a time and press Enter. Type a wrong one: the line at the bottom
+- [x] Type a time and press Enter. Type a wrong one: the line at the bottom
       says why, in red.
-- [ ] Press Escape. Only the enlarged frame closes, and the trim keeps the
+- [x] Press Escape. Only the enlarged frame closes, and the trim keeps the
       change. Press **Done** another time: the same.
-- [ ] Try to select the text in the window. You can't.
-- [ ] Do the same from a clip's Trim in Join.
-- [ ] Open the phone video's frame. It's the right way up and nothing scrolls.
-- [ ] Open the 4K video's frame and step quickly. A picture is always up, and
+- [x] Try to select the text in the window. You can't.
+- [x] Do the same from a clip's Trim in Join.
+- [x] Open the phone video's frame. It's the right way up and nothing scrolls.
+- [x] Open the 4K video's frame and step quickly. A picture is always up, and
       the right one lands within a second or two.
-- [ ] Shrink the window as far as it goes and open a frame. It all fits.
+- [x] Shrink the window as far as it goes and open a frame. It all fits.
 
 ### The exact frames
 
-- [ ] Set a trim whose first and last frames you'd recognise, note them and
+- [x] Set a trim whose first and last frames you'd recognise, note them and
       convert to MKV. The file starts and ends on them.
-- [ ] Do the same with the phone or screen recording.
-- [ ] Set the video to **PNG** with a short range and convert. The first and
+- [x] Do the same with the phone or screen recording.
+- [x] Set the video to **PNG** with a short range and convert. The first and
       last images are the two frames shown.
-- [ ] In Join, trim a clip and join. The clip starts and ends on the frames
+- [x] In Join, trim a clip and join. The clip starts and ends on the frames
       shown.
-- [ ] On Windows and on Linux: in Join, trim the first of two clips, leave the
+- [x] On Windows and on Linux: in Join, trim the first of two clips, leave the
       second whole, and join. It finishes, and the second clip plays in full.
-- [ ] Start the same join with long 4K clips and press **Cancel** at once. It
+- [x] Start the same join with long 4K clips and press **Cancel** at once. It
       says it was cancelled, and no file is left.
-- [ ] Trim a screen recording that ends on a still screen. The file is as long
+- [x] Trim a screen recording that ends on a still screen. The file is as long
       as the trim.
-- [ ] Do that with a recording that has no sound, to MP4 and to MKV.
-- [ ] Trim a video to a part after its picture ends, where only the sound runs
+- [x] Do that with a recording that has no sound, to MP4 and to MKV.
+- [x] Trim a video to a part after its picture ends, where only the sound runs
       on, and convert. The card says "Failed: This trim has no picture. Extend
       it.", and no file is written. In Join, the message names the file.
 
 ### The trim itself
 
-- [ ] Click a handle, its box or its picture. The other handle fades. ← and →
+- [x] Click a handle, its box or its picture. The other handle fades. ← and →
       move that end a second, or a frame with Shift.
-- [ ] Drag a handle on the 4K video. The last picture blurs under a spinner
+- [x] Drag a handle on the 4K video. The last picture blurs under a spinner
       until the next is ready.
-- [ ] Set the video to **PNG**. Over the slider it says "Covering 0:04.40 ·
+- [x] Set the video to **PNG**. Over the slider it says "Covering 0:04.40 ·
       About 110 Images", and the row doesn't move as you drag.
-- [ ] Choose **Single Frame** without touching the slider. It shows the
+- [x] Choose **Single Frame** without touching the slider. It shows the
       middle, and converting writes that frame. Set it to `0`: the first frame
       is written.
-- [ ] Switch between **Frames in Range** and **Single Frame**. Nothing below
+- [x] Switch between **Frames in Range** and **Single Frame**. Nothing below
       moves.
-- [ ] Set the video to MKV and **Stream** to "Copy without re-encoding". By the
+- [x] Set the video to MKV and **Stream** to "Copy without re-encoding". By the
       trim it says "Copying can keep a few extra frames."
-- [ ] Drag an image's **Quality**. The slider reaches the edge and keeps its
+- [x] Drag an image's **Quality**. The slider reaches the edge and keeps its
       length.
 
 ### What a card says is set
 
-- [ ] Set the video to MP4, "Copy without re-encoding", a trim and a name of
+- [x] Set the video to MP4, "Copy without re-encoding", a trim and a name of
       your own. The card says "Copy Video · Trim 0:04–0:08.40 · Renamed".
-- [ ] Set a video to **PNG**. The card says "About 1,500 Images", or "1 Image"
+- [x] Set a video to **PNG**. The card says "About 1,500 Images", or "1 Image"
       for a single frame. Click it: Advanced Options opens.
 
 ### Join
 
-- [ ] Add two matching clips. It says "These match". Trim one: it says a clip
+- [x] Add two matching clips. It says "These match". Trim one: it says a clip
       is trimmed, so they'll be re-encoded. Undo the trim: "These match" again.
-- [ ] Look at all of this in light and dark themes.
+- [x] Look at all of this in light and dark themes.
 
 ## Unevenly timed recordings keep every frame (2026-12-29)
 
@@ -3283,26 +3291,26 @@ written at their average one, which left frames out.
 - **GIFs of 60 fps videos play at their real speed.** They played nearly three
   times too slowly.
 
-> **Status: not yet run by hand.**
+> **Status: passed on Windows, 2026-12-31,** in a packaged build, by screen control.
 
 You need a screen recording with sound and a few seconds where nothing moves,
 and a 60 fps video.
 
-- [ ] In the recording, start a trim while nothing moves and end it after
+- [x] In the recording, start a trim while nothing moves and end it after
       something has. **First frame** shows the still screen, not what comes next.
-- [ ] Convert it to MP4, MKV, FLV and GIF. Each opens on that still screen, and it
+- [x] Convert it to MP4, MKV, FLV and GIF. Each opens on that still screen, and it
       changes when it does in the recording. The sound is in step.
-- [ ] Open the first frame large. ← and → move one picture either way, and coming
+- [x] Open the first frame large. ← and → move one picture either way, and coming
       back shows the still screen again.
-- [ ] Trim the recording to a stretch where nothing moves at all, and convert it to
+- [x] Trim the recording to a stretch where nothing moves at all, and convert it to
       MP4. It shows the still screen for the length of the trim.
-- [ ] Join the first trim to another video. Its part opens on the still screen, with
+- [x] Join the first trim to another video. Its part opens on the still screen, with
       the sound in step.
-- [ ] Set the recording to **PNG** and **Single Frame**, at a time when nothing
+- [x] Set the recording to **PNG** and **Single Frame**, at a time when nothing
       moves. The image is the still screen.
-- [ ] Convert a slideshow or a mostly still recording with sound to FLV. It
+- [x] Convert a slideshow or a mostly still recording with sound to FLV. It
       converts, and plays from the start.
-- [ ] Convert a few seconds of the 60 fps video to GIF and open it in a browser. It
+- [x] Convert a few seconds of the 60 fps video to GIF and open it in a browser. It
       plays at the video's speed.
 
 ## AV1, early trims, quitting part-way and wording (2026-12-30)
@@ -3317,36 +3325,37 @@ and a 60 fps video.
   like `clip.dfc-partial.mp4`.
 - **Messages use contractions,** such as "can't" for "cannot".
 
-> **Status: not yet run by hand.** The scroll bars, the icons and quitting part-way
-> were checked in the app on Windows, and on Linux in a container.
+> **Status: passed on Windows, 2026-12-31,** in a packaged build, by screen control.
+> The scroll bars, the icons and quitting part-way were checked in the app on Windows,
+> and on Linux in a container.
 
 You need a short video, an FLV or AVI and a video of several minutes.
 
-- [ ] Convert the short video to MP4 with the **AV1** codec. It converts, and plays.
-- [ ] Do the same to WebM and MKV.
-- [ ] Trim the FLV or AVI to start at `0:00.05`. **First frame** shows a picture from
+- [x] Convert the short video to MP4 with the **AV1** codec. It converts, and plays.
+- [x] Do the same to WebM and MKV.
+- [x] Trim the FLV or AVI to start at `0:00.05`. **First frame** shows a picture from
       the very start. Convert it to MP4. It opens on that picture, with the sound in step.
-- [ ] Set it to **PNG** and **Single Frame** at `0:00.05`. The image is the same picture.
-- [ ] Set a video to **PNG**, and put the range's start and end somewhere in the
+- [x] Set it to **PNG** and **Single Frame** at `0:00.05`. The image is the same picture.
+- [x] Set a video to **PNG**, and put the range's start and end somewhere in the
       middle. Press **Single Frame**, then **Frames in Range**. Both are where you left them.
-- [ ] Press **Single Frame**, move the frame past where the range ended, and go back.
+- [x] Press **Single Frame**, move the frame past where the range ended, and go back.
       The range now runs from there to the end of the file.
-- [ ] Trim a video, then change its codec. The trim's end hasn't moved.
-- [ ] Convert the long video to WebM and look in its folder. There's a
+- [x] Trim a video, then change its codec. The trim's end hasn't moved.
+- [x] Convert the long video to WebM and look in its folder. There's a
       `.dfc-partial.webm` file, and it takes its proper name when it's done.
-- [ ] Start that again, choose **Overwrite**, and close the app part-way. It closes
+- [x] Start that again, choose **Overwrite**, and close the app part-way. It closes
       within a few seconds. The finished file from before is still there and plays,
       and there's no `.dfc-partial` file.
-- [ ] Do the same with a join, and with a video set to **PNG**. Nothing unfinished
+- [x] Do the same with a join, and with a video set to **PNG**. Nothing unfinished
       is left.
-- [ ] While the long video converts, press **Add Folder** and choose its folder. The
+- [x] While the long video converts, press **Add Folder** and choose its folder. The
       `.dfc-partial` file isn't added, and is listed as skipped.
-- [ ] Open a trim's picture enlarged. The arrow keys move it a frame at a time straight
+- [x] Open a trim's picture enlarged. The arrow keys move it a frame at a time straight
       away. Type `9:99` as the time and press Enter. The line beside **Done** says
       what's wrong, in red.
-- [ ] Add enough files to scroll the cards, the Join list and **Advanced Options**.
+- [x] Add enough files to scroll the cards, the Join list and **Advanced Options**.
       Each scroll bar has a gap between it and what's beside it.
-- [ ] Press Ctrl+A and copy, then paste into a text editor. No icon names are in it,
+- [x] Press Ctrl+A and copy, then paste into a text editor. No icon names are in it,
       such as `content_cut`.
 
 ## Whole files that state the wrong frame rate (2026-12-30)
@@ -3356,14 +3365,15 @@ You need a short video, an FLV or AVI and a video of several minutes.
   frames a second, with frames repeated.
 - **Other files convert as they did.**
 
-> **Status: not yet run by hand.** Frame counts are checked by the test suite.
+> **Status: passed on Windows, 2026-12-31,** in a packaged build, by screen control.
+> Frame counts are checked by the test suite.
 
 You need a phone video and a screen recording.
 
-- [ ] Convert the phone video to MP4, MKV and AVI. Each plays smoothly, with the sound
+- [x] Convert the phone video to MP4, MKV and AVI. Each plays smoothly, with the sound
       in step to the end.
-- [ ] Do the same with the screen recording.
-- [ ] Open **Advanced Options** for a long video. The command appears as quickly as
+- [x] Do the same with the screen recording.
+- [x] Open **Advanced Options** for a long video. The command appears as quickly as
       before.
 
 ## Joining files that state the wrong frame rate (2026-12-30)
@@ -3374,16 +3384,17 @@ You need a phone video and a screen recording.
   which pauses bring down. Now it's as fast as its frames need, up to 60.
 - **Joins of other videos are written as they were.**
 
-> **Status: not yet run by hand.** Frame counts are checked by the test suite.
+> **Status: passed on Windows, 2026-12-31,** in a packaged build, by screen control.
+> The step not ticked is still to do. Frame counts are checked by the test suite.
 
 You need two phone videos of different sizes.
 
-- [ ] Join them into an MP4. It plays smoothly, with the sound in step in both parts.
-- [ ] Trim both and join them again. Each part starts and ends on the frames shown.
+- [x] Join them into an MP4. It plays smoothly, with the sound in step in both parts.
+- [x] Trim both and join them again. Each part starts and ends on the frames shown.
 - [ ] Record the screen at 60 frames a second, moving a window about and then leaving it
       still for a while. Join the recording to another video. The window moves as
       smoothly as in the recording.
-- [ ] Join several long videos, and press **Cancel** straight away. It stops at once.
+- [x] Join several long videos, and press **Cancel** straight away. It stops at once.
 
 ## electron-kit 0.1.0-beta.18, and a box for the files (2026-12-31)
 
@@ -3397,31 +3408,70 @@ You need two phone videos of different sizes.
 - **A damaged settings file no longer stops the app opening.**
 - **Toasts have new sizes,** with the icon and the close button level with the text.
 
-> **Status: not yet run by hand.** The layout, scrolling and drops made by a script are
-> checked in the running app. A real drag from Explorer isn't.
+> **Status: passed on Windows, 2026-12-31,** in a packaged build, by screen control.
+> The steps not ticked are still to do. The layout, scrolling and drops made by a
+> script are checked in the running app too. A real drag from Explorer isn't.
 
 You need a folder of about 20 videos.
 
 - [ ] Open Convert with nothing added. The dashed box fills the view. Drag a file from
       Explorer near its edge. The box lights up, and the file is added when you drop it.
 - [ ] Do the same in Join.
-- [ ] Add all the videos to Convert. Scroll them. The bar above and the one below stay
+- [x] Add all the videos to Convert. Scroll them. The bar above and the one below stay
       where they are, and the scrollbar is inside the box, clear of its corners.
 - [ ] Drag another file over the cards. The box's border turns dashed in the accent
       colour, and nothing moves. Drag it away again. The border goes back.
 - [ ] Drag a file over, press Esc before you let go. The border goes back.
-- [ ] Select two cards, then click the space between cards. Nothing is selected.
-- [ ] Add all the videos to Join and scroll them. The panel on the right stays put.
+- [x] Select two cards, then click the space between cards. Nothing is selected.
+- [x] Add all the videos to Join and scroll them. The panel on the right stays put.
 - [ ] Drag another file over Join. The list's box lights up, and the file is added at
       the end.
-- [ ] Press **Clear** in Join and **Clear All** in Convert. The drop zone fills the view
+- [x] Press **Clear** in Join and **Clear All** in Convert. The drop zone fills the view
       again.
-- [ ] Make the window as small as it goes, and look at both sections with and without
+- [x] Make the window as small as it goes, and look at both sections with and without
       files. Nothing is cut off, even with a clip's **Trim** open in Join.
-- [ ] In the smallest window, open a video's Advanced Options and set it to **PNG**. The
+- [x] In the smallest window, open a video's Advanced Options and set it to **PNG**. The
       "Covering" line is under the two boxes, on one line, and doesn't move as you drag.
       Switch to **Single Frame** and back. Nothing below moves.
-- [ ] Widen the window. The line goes back between the boxes.
-- [ ] With no files, open the arrow beside **Add Folder**, then click the empty box. The
+- [x] Widen the window. The line goes back between the boxes.
+- [x] With no files, open the arrow beside **Add Folder**, then click the empty box. The
       options close, and no file picker opens. Click it again. Now it does.
 - [ ] Look at all of it in both light and dark themes.
+
+## What the hand tests found (2026-12-31)
+
+- **Files start in the order of the cards.** With two files that make the same name, the
+  second card is always the one that asks.
+- **File Already Exists says what you're converting,** or that you're joining clips.
+- **The image count on a card is easier to read** in the light theme.
+- **A file that can't be opened says so in plain words.**
+- **Cancelling several conversions says so once.**
+- **A join fails when a clip has changed or gone since it was added.** It used to say it
+  worked, with part of the clip missing.
+
+> **Status: checked in the running app on Windows, 2026-12-31, by a script.** Not yet run
+> by hand.
+
+You need `clip.mov` and `clip.avi` in one folder, and a text file renamed to `bad.mp4`.
+
+- [ ] Add `clip.mov`, then `clip.avi`. Convert both to MP4, five times, and delete
+      `clip.mp4` in between. Each time, **File Already Exists** says "You're converting
+      clip.avi."
+- [ ] Join two clips over a file that's already there. It says "You're joining clips."
+- [ ] Convert `clip.mov` to PNG twice. The second time it says "clip already exists. It's
+      a folder. You're converting clip.mov."
+- [ ] Set a video to PNG. The image count on its card is easy to read in the light and
+      dark themes, with the card selected and not.
+- [ ] Convert `bad.mp4` to MKV. The card says "Failed: This file can't be read." and all
+      of it fits.
+- [ ] In Join, add two videos of different sizes. Replace the second with a text file of the
+      same name, then press **Join**. It says the clip "has changed. Remove it and add it again."
+- [ ] In Join, add three videos that match, so it says they'll be joined without
+      re-encoding. Delete the second one's file, then press **Join**. It says "One of the
+      clips can't be read." and no joined file is made. Put the file back and press
+      **Join** again. All three are in the joined file.
+- [ ] Start three long conversions, each from its own card, then a fourth with the bar's
+      **Convert**. Press the bar's **Cancel**. All four stop, and "Conversion cancelled."
+      shows once.
+- [ ] Add a video, then add its folder, which also has a text file in it and no other
+      videos. The message starts with a capital: "Skipped 1, 1 already in the list."
