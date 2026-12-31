@@ -332,7 +332,7 @@ class JobRunner extends EventEmitter {
         }
 
         const child = this.spawn(this.ffmpegPath, args, { windowsHide: true });
-        const entry = { job, child, outputPath, writePath, isDirectory, cancelled: false, stderr: "", tempDir, aside: null, leftOut: false };
+        const entry = { job, child, outputPath, writePath, isDirectory, cancelled: false, stderr: "", tempDir, aside: null, leftOut: false, clipsWrong: null };
         this.active.set(job.id, entry);
 
         job.status = STATUS.RUNNING;
@@ -377,8 +377,6 @@ class JobRunner extends EventEmitter {
         const complete = (code) => {
             clearTimeout(again);
             this.active.delete(job.id);
-            // ffmpeg can call it a success with a clip, or the rest of one, left out.
-            const clipsWrong = job.join ? clipProblem(job.join.clips) ?? (entry.leftOut ? CLIP_UNREADABLE : null) : null;
 
             if (entry.cancelled || this._cancelledAll) {
                 // Not on every try: it blocks while something has the file open.
@@ -395,9 +393,9 @@ class JobRunner extends EventEmitter {
                 if (!first) this._cleanupPartial(writePath);
                 this._finish(job, back ? { status: STATUS.CANCELLED }
                     : { status: STATUS.ERROR, error: `Cancelled, but the old folder is now ${path.basename(entry.aside)}.` });
-            } else if (clipsWrong) {
+            } else if (entry.clipsWrong) {
                 this._cleanupPartial(writePath);
-                this._finish(job, { status: STATUS.ERROR, error: clipsWrong });
+                this._finish(job, { status: STATUS.ERROR, error: entry.clipsWrong });
             } else if (code === 0 && /Output file is empty, nothing was encoded/.test(entry.stderr)) {
                 // ffmpeg calls this a success, and can leave a file nothing opens.
                 this._cleanupPartial(writePath);
@@ -456,10 +454,16 @@ class JobRunner extends EventEmitter {
             if (this.active.get(job.id) !== entry) return;
             this._cleanupTemp(entry.tempDir);
 
+            // ffmpeg can call it a success with a clip, or the rest of one, left
+            // out. Looked at now, as what happens to a clip later is no matter.
+            if (job.join && !entry.cancelled && !this._cancelledAll) {
+                entry.clipsWrong = clipProblem(job.join.clips) ?? (entry.leftOut ? CLIP_UNREADABLE : null);
+            }
+
             // Told to replace a file another job is still writing: this one's
             // goes in once that one is finished with, and keeps its slot until
             // then. It can't wait forever, as a job only waits for earlier ones.
-            if (code === 0 && !entry.cancelled && !this._cancelledAll && !this._isNext(job.id, outputPath)) {
+            if (code === 0 && !entry.clipsWrong && !entry.cancelled && !this._cancelledAll && !this._isNext(job.id, outputPath)) {
                 entry.complete = () => complete(code);
                 return;
             }

@@ -509,6 +509,28 @@ test("names: a join and a conversion with the same output name are both kept", a
     assert.match(h.read("clip (1).mp4"), /^all of /);
 });
 
+test("names: a join that waits to replace a file is kept, whatever happens to its clips meanwhile", async (t) => {
+    // Its clip is the file being replaced, which the conversion changes, or it's deleted.
+    for (const [name, meanwhile] of [["clip.mp4", () => {}], ["first.mov", (h) => fs.rmSync(path.join(h.dir, "first.mov"))]]) {
+        const h = harness(t);
+        h.convert("clip.mov", "bar", { onConflict: CONFLICT.OVERWRITE });
+        await settle();
+        h.join(name, "clip");
+        await settle();
+        h.asked[0].answer("overwrite");
+        await settle();
+        h.children.get(name).succeed();
+        await settle();
+        assert.equal(h.results[name], undefined, `${name}: it waits`);
+        meanwhile(h);
+        h.children.get("clip.mov").succeed();
+        await settle();
+        assert.equal(h.results[name].status, STATUS.DONE, name);
+        assert.match(h.read("clip.mp4"), /^all of (?!clip\.mov)/, name);
+        assert.deepEqual(h.leftovers(), [], name);
+    }
+});
+
 test("names: a conversion started while a join writes the same name is asked about", async (t) => {
     const h = harness(t);
     h.join("first.mov", "clip");

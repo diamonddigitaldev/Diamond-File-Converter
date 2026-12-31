@@ -36,7 +36,7 @@ const { readsFrames } = require("../src/core/ffmpeg-args");
 const { readKeptEnds } = require("../src/core/frames");
 
 /** main.js's own functions for a submitted job, with the runner replaced by a list. */
-function submitting(read = readKeptEnds, probe = async () => ({ ok: false, error: "not asked for" })) {
+function submitting(read = readKeptEnds, probe = async () => ({ ok: false, error: "not asked for" }), clipProblem = () => null) {
     const main = fs.readFileSync(path.join(__dirname, "..", "src", "main.js"), "utf8");
     const code = ["readKeptEndsInTurn", "noPicture", "runSubmittedJob", "runSubmittedJoin"].map((name) => {
         const found = new RegExp(`^(async )?function ${name}\\([\\s\\S]*?^}`, "m").exec(main);
@@ -46,7 +46,7 @@ function submitting(read = readKeptEnds, probe = async () => ({ ok: false, error
     const exported = [];
     const batches = new Batches({ cancelInRunner() {}, ask: async () => ({ choice: "skip", all: false }) });
     const context = vm.createContext({
-        ...job, path, batches, readsFrames, readKeptEnds: read, clipProblem: () => null,
+        ...job, path, batches, readsFrames, readKeptEnds: read, clipProblem,
         appSettings: () => ({ outputRouting: "alongside", outputDir: null, nameTemplate: "{name}", onConflict: "ask" }),
         probe: { probe },
         kit: { log: { warn() {}, error() {} } },
@@ -144,6 +144,18 @@ test("a trim with no picture in it is refused, and nothing is exported", async (
     const joined = await batches.run("join", "join", () => runSubmittedJoin(spec), "join");
     assert.deepEqual([joined.status, joined.error], [job.STATUS.ERROR, "The trim of two.mp4 has no picture. Extend it."]);
     assert.deepEqual(exported, []);
+});
+
+test("a clip that changes while its frames are read is called changed, not a trim with no picture", async () => {
+    let changed = false;
+    const { runSubmittedJoin, batches, exported } = submitting(async (_ffmpeg, one) => {
+        changed = true;
+        return one.join.clips[1].inputPath;
+    }, undefined, () => (changed ? "two.mp4 has changed. Add it again." : null));
+    const clip = { inputPath: "one.mp4", trim: { start: 1, end: 3 }, duration: 10, hasVideo: true, hasAudio: false, width: 128, height: 32, fps: 25 };
+    const spec = { id: "join", clips: [clip, { ...clip, inputPath: "two.mp4" }], strategy: "filter", targetExt: "mp4", output: { dir: "out", name: "joined" } };
+    const joined = await batches.run("join", "join", () => runSubmittedJoin(spec), "join");
+    assert.deepEqual([joined.status, joined.error, exported.length], [job.STATUS.ERROR, "two.mp4 has changed. Add it again.", 0]);
 });
 
 test("a cancelled card isn't read, and doesn't hold up the next batch", async () => {

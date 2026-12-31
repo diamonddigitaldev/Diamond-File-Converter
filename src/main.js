@@ -369,15 +369,18 @@ async function runSubmittedJoin(spec) {
         return { jobId: job.id, status: STATUS.ERROR, error: validation.errors[0] };
     }
 
-    const problem = clipProblem(job.join.clips);
-    if (problem) {
-        kit.log.error(`Join refused: ${problem}`);
-        return { jobId: job.id, status: STATUS.ERROR, error: problem };
-    }
+    const refused = () => {
+        const problem = clipProblem(job.join.clips);
+        if (problem) kit.log.error(`Join refused: ${problem}`);
+        return problem && { jobId: job.id, status: STATUS.ERROR, error: problem };
+    };
+    const already = refused();
+    if (already) return already;
 
     const empty = await readKeptEndsInTurn(job);
     if (batches.isCancelled(job.id)) return { jobId: job.id, status: STATUS.CANCELLED };
-    if (empty) return noPicture(job, empty);
+    // A clip that has changed since can have lost the trim's picture.
+    if (empty) return refused() ?? noPicture(job, empty);
 
     const result = await runJobToCompletion(job);
     if (result.status === STATUS.ERROR) {
