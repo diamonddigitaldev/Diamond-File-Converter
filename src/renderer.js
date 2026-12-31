@@ -1069,41 +1069,26 @@ function layOutTrim(frames, single) {
 
 /** What the span covers and how many images that is about to write, live as it changes. */
 function renderKept() {
-    const kept = $("jm-trim-kept");
-    const span = display.formatTimecode(trimState.end - trimState.start) ?? "0:00";
-    if (!framesMode() || isSingleFrame()) {
-        kept.classList.remove("stacked");
-        kept.textContent = isSingleFrame() ? "" : `Keeping ${span}`;
-        return;
-    }
-    const meta = trimSample()?.meta;
-    const line = (time, images) => [
-        frameEl("span", "", { textContent: `Covering ${time}` }),
-        ...(images ? [frameEl("span", "dot", { textContent: " · " }), frameEl("span", "", { textContent: images })] : []),
-    ];
-    kept.replaceChildren(...line(span, display.describeOutput("frames", readTrim(), meta)));
-    // One line or two is settled by the longest text this file can give, so it
-    // never changes during a drag.
-    const longest = `${display.formatTimecode(Math.floor(trimState.duration)) ?? "0:00"}.000`;
-    $("jm-trim-kept-ruler").replaceChildren(...line(longest, display.describeOutput("frames", null, meta)));
-    fitKept();
+    const kept = $("jm-trim-kept"), ruler = $("jm-trim-kept-ruler");
+    const line = (seconds, tail, trim) => {
+        const time = `${display.formatTimecode(seconds) ?? "0:00"}${tail}`;
+        if (!framesMode()) return `Keeping ${time}`;
+        return [`Covering ${time}`, display.describeOutput("frames", trim, trimSample()?.meta)].filter(Boolean).join(" · ");
+    };
+    const single = isSingleFrame();
+    kept.textContent = single ? "" : line(trimState.end - trimState.start, "", readTrim());
+    // The longest text this file can give settles where it goes, so it never
+    // moves during a drag.
+    ruler.textContent = single ? "" : line(Math.floor(trimState.duration), ".000", null);
+    fitKept(kept.parentElement, ruler);
 }
 
-function fitKept() {
-    const kept = $("jm-trim-kept"), row = kept.parentElement;
+/** A trim's text goes under its two boxes only when it, measured by its ruler, doesn't fit between them with its gaps. */
+function fitKept(row, ruler) {
     if (!row.clientWidth) return;
-    kept.classList.toggle("stacked", kept.childElementCount > 1 && !fitsBetween(row, $("jm-trim-kept-ruler")));
-}
-
-/** Whether a text, measured by its ruler, fits between a trim's two boxes with its gaps. */
-function fitsBetween(row, ruler) {
     const boxes = [...row.querySelectorAll(".trim-field")].reduce((sum, field) => sum + field.offsetWidth, 0);
-    return ruler.offsetWidth <= row.clientWidth - boxes - 2 * parseFloat(getComputedStyle(row).columnGap);
-}
-
-/** In Join, what's kept goes under the two boxes only when it doesn't fit between them. */
-function fitJoinKept(row, ruler) {
-    if (row.clientWidth) row.classList.toggle("kept-under", !fitsBetween(row, ruler));
+    const room = row.clientWidth - boxes - 2 * parseFloat(getComputedStyle(row).columnGap);
+    row.classList.toggle("kept-under", ruler.textContent !== "" && ruler.offsetWidth > room);
 }
 
 function setFrameMode(next) {
@@ -1264,7 +1249,8 @@ function initTrimSlider() {
     $("jm-frame-previews").append(...pictures);
     $("jm-trim-start-input").before(frameStepButton(-1, () => stepSingleFrame(-1)));
     $("jm-trim-start-input").after(frameStepButton(1, () => stepSingleFrame(1)));
-    new ResizeObserver(fitKept).observe($("jm-trim-kept").parentElement);
+    const keptRow = $("jm-trim-kept").parentElement;
+    new ResizeObserver(() => fitKept(keptRow, $("jm-trim-kept-ruler"))).observe(keptRow);
 
     for (const which of ["start", "end"]) {
         const input = $(`jm-trim-${which}-input`);
@@ -2023,7 +2009,7 @@ function buildJoinTrim(clip, metaLine, toggle) {
     });
     ruler.setAttribute("aria-hidden", "true");
     fields.append(startField.wrap, kept, ruler, endField.wrap);
-    new ResizeObserver(() => fitJoinKept(fields, ruler)).observe(fields);
+    new ResizeObserver(() => fitKept(fields, ruler)).observe(fields);
 
     const error = el("div", "form-text text-danger d-none", { id: `${uid}-error`, role: "alert" });
 

@@ -909,16 +909,16 @@ function convertHarness(statuses) {
     };
 }
 
-test("join: what's kept goes under the two boxes only when it doesn't fit between them", () => {
+test("trim: what's kept goes under the two boxes, in Advanced Options and in Join, only when it doesn't fit between them", () => {
     const renderer = fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8").replace(/\r\n/g, "\n");
     const fn = (name) => renderer.match(new RegExp(`\\n(function ${name}\\([^]*?\\n\\})`))[1];
     // Two boxes of 120px and two gaps of 12px, beside a text of 113px: 377px in all.
     const context = vm.createContext({ getComputedStyle: () => ({ columnGap: "12px" }) });
-    vm.runInContext(["fitsBetween", "fitJoinKept"].map(fn).join("\n"), context);
-    const under = (clientWidth, offsetWidth) => {
+    vm.runInContext(fn("fitKept"), context);
+    const under = (clientWidth, offsetWidth, textContent = "Keeping 0:09.000") => {
         let is = null;
         const row = { clientWidth, querySelectorAll: () => [{ offsetWidth: 120 }, { offsetWidth: 120 }], classList: { toggle: (name, on) => { is = [name, on]; } } };
-        context.fitJoinKept(row, { offsetWidth });
+        context.fitKept(row, { offsetWidth, textContent });
         return is;
     };
     assert.deepEqual(under(377, 113), ["kept-under", false]);
@@ -926,13 +926,41 @@ test("join: what's kept goes under the two boxes only when it doesn't fit betwee
     // A shorter text stays between them in the same space.
     assert.deepEqual(under(376, 90), ["kept-under", false]);
     assert.deepEqual(under(353, 90), ["kept-under", true]);
+    // The frames line, which is wider.
+    assert.deepEqual(under(494, 230), ["kept-under", false]);
+    assert.deepEqual(under(493, 230), ["kept-under", true]);
+    assert.deepEqual(under(200, 0, ""), ["kept-under", false], "a single frame has no line");
     assert.equal(under(0, 113), null, "a panel that isn't showing is left as it was");
-    // It's asked at every width, about the longest text the clip can give, and the class moves the text.
-    assert.match(renderer, /new ResizeObserver\(\(\) => fitJoinKept\(fields, ruler\)\)\.observe\(fields\);/);
+    // It's asked at every width, about the longest text the file can give, and the class moves the text.
+    assert.match(renderer, /new ResizeObserver\(\(\) => fitKept\(fields, ruler\)\)\.observe\(fields\);/);
+    assert.match(renderer, /new ResizeObserver\(\(\) => fitKept\(keptRow, \$\("jm-trim-kept-ruler"\)\)\)\.observe\(keptRow\);/);
+    assert.ok(renderer.includes('ruler.textContent = single ? "" : line(Math.floor(trimState.duration), ".000", null);'));
     assert.ok(renderer.includes('textContent: `Keeping ${display.formatTimecode(Math.floor(duration)) ?? "0:00"}.000`'));
     const css = fs.readFileSync(path.join(__dirname, "..", "src", "styles.css"), "utf8");
     assert.match(css, /\.trim-fields\.kept-under \{ flex-wrap: wrap;/);
     assert.match(css, /\.trim-fields\.kept-under \.trim-kept \{ order: 1; flex: 1 0 100%;/);
+});
+
+test("trim: what's kept is measured again whenever its text changes", () => {
+    const renderer = fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8").replace(/\r\n/g, "\n");
+    const kept = { parentElement: {} }, ruler = {};
+    const draw = (mode, meta) => {
+        const fitted = [];
+        const context = vm.createContext({
+            $: (id) => id === "jm-trim-kept" ? kept : ruler, display: d,
+            framesMode: () => mode !== "plain", isSingleFrame: () => mode === "single",
+            trimState: { start: 2, end: 6.4, duration: 60 }, readTrim: () => ({ start: 2, end: 6.4 }), trimSample: () => ({ meta }),
+            fitKept: (row, by) => fitted.push([row === kept.parentElement, by === ruler, ruler.textContent]),
+        });
+        vm.runInContext(`${renderer.match(/\nfunction renderKept\([^]*?\n\}/)[0]}\nrenderKept();`, context);
+        assert.deepEqual(fitted, [[true, true, ruler.textContent]]);
+        return [kept.textContent, ruler.textContent];
+    };
+    const meta = { ok: true, duration: 60, hasVideo: true, video: { fps: 25 } };
+    assert.deepEqual(draw("plain", meta), ["Keeping 0:04.40", "Keeping 1:00.000"]);
+    assert.deepEqual(draw("range", meta), ["Covering 0:04.40 · About 110 Images", "Covering 1:00.000 · About 1,500 Images"]);
+    assert.deepEqual(draw("range", undefined), ["Covering 0:04.40", "Covering 1:00.000"]);
+    assert.deepEqual(draw("single", meta), ["", ""]);
 });
 
 test("card: its Convert converts that file alone, and its Cancel stops that file alone", async () => {

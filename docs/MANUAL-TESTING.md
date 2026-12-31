@@ -3392,6 +3392,8 @@ You need two phone videos of different sizes.
   border turns dashed in the accent colour.
 - **With no files, the drop zone fills the view.**
 - **Join's list has a border,** as Convert's has. The line beside its panel is gone.
+- **A trim's text moves only when it has to.** In Join and in Advanced Options, it goes
+  under the Start and End boxes on one line when it doesn't fit between them.
 - **A damaged settings file no longer stops the app opening.**
 - **Toasts have new sizes,** with the icon and the close button level with the text.
 
@@ -3416,6 +3418,10 @@ You need a folder of about 20 videos.
       again.
 - [ ] Make the window as small as it goes, and look at both sections with and without
       files. Nothing is cut off, even with a clip's **Trim** open in Join.
+- [ ] In the smallest window, open a video's Advanced Options and set it to **PNG**. The
+      "Covering" line is under the two boxes, on one line, and doesn't move as you drag.
+      Switch to **Single Frame** and back. Nothing below moves.
+- [ ] Widen the window. The line goes back between the boxes.
 - [ ] With no files, open the arrow beside **Add Folder**, then click the empty box. The
       options close, and no file picker opens. Click it again. Now it does.
 - [ ] Look at all of it in both light and dark themes.

@@ -499,12 +499,13 @@ a {
     text-align: center;
 }
 
-/* "Covering 0:04.84 · About 121 Images", broken at the dot where it can't fit. */
-.trim-kept .dot { white-space: pre; }
-.trim-kept.stacked > span { display: block; }
-.trim-kept.stacked > .dot { display: none; }
 .trim-fields { position: relative; }
-.kept-ruler { position: absolute; visibility: hidden; white-space: pre; pointer-events: none; }
+.kept-ruler { position: absolute; visibility: hidden; pointer-events: none; }
+
+/* What's kept goes under the two boxes where it doesn't fit between them
+   (renderer.js, fitKept). */
+.trim-fields.kept-under { flex-wrap: wrap; row-gap: 0.35rem; }
+.trim-fields.kept-under .trim-kept { order: 1; flex: 1 0 100%; padding-bottom: 0; }
 
 #jm-trim-wrap > .form-text, .join-clip-trim > .form-text {
     max-width: none;
@@ -638,11 +639,6 @@ a {
     padding-top: 0.6rem;
     border-top: 1px solid var(--bs-border-color);
 }
-
-/* What's kept goes under the two boxes where it doesn't fit between them
-   (renderer.js, fitJoinKept). */
-.trim-fields.kept-under { flex-wrap: wrap; row-gap: 0.35rem; }
-.trim-fields.kept-under .trim-kept { order: 1; flex: 1 0 100%; padding-bottom: 0; }
 
 .join-move { display: flex; flex-direction: column; flex-shrink: 0; }
 .join-move button,
@@ -844,8 +840,9 @@ a {
 }
 
 /* The same height for a range and a single frame, so nothing under them moves
-   when switching. The dialog is wider from 992px, and its hint takes one line. */
-#jm-trim-wrap.frames { min-height: 303px; }
+   when switching. The dialog is wider from 992px, where its hint takes one line
+   and what a range covers goes between the boxes. */
+#jm-trim-wrap.frames { min-height: 313px; }
 @media (min-width: 992px) {
     #jm-trim-wrap.frames { min-height: 282px; }
 }
