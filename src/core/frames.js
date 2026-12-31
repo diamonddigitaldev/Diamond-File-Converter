@@ -15,7 +15,7 @@
 
 const { spawn } = require("child_process");
 
-const { trimsPicture, picksFrame, checksRate, frameTime, readInput, readsFromZero, FROM_ZERO } = require("./ffmpeg-args");
+const { trimsPicture, picksFrame, checksRate, checksClipRate, averagesLess, clipRate, STEADY_FPS, frameTime, readInput, readsFromZero, FROM_ZERO } = require("./ffmpeg-args");
 
 // How far to look for frames when none are where the frame rate says, each a
 // multiple of the last: a screen recording can hold one frame for a minute.
@@ -211,6 +211,49 @@ async function quickerThanStated(ffmpegPath, { inputPath, duration, fps, tickRat
     return quick > 0 ? Math.min(MAX_RATE, Math.ceil(quick - 0.01)) : null;
 }
 
+/** When each frame comes that a join takes from a clip, from the start of its trim or file. All of them, as a burst could fall anywhere. */
+function clipTimes(ffmpegPath, { inputPath, trim }, stopped, timeout) {
+    const from = trim?.start > 0 ? trim.start : 0;
+    return frameTimes(ffmpegPath, { inputPath, from, length: trim?.end != null ? trim.end - from : null }, stopped, Date.now() + timeout);
+}
+
+/**
+ * The slowest steady rate that keeps the frames of every clip in a join, up to 60.
+ * `read` has the times of those that average less than they state: the average
+ * leaves frames out where there are pauses, and what's stated can be a clock's
+ * rate, far over any frame's. The other clips are kept to the rates they need.
+ */
+function joinRate(clips, read) {
+    const others = Math.max(0, ...clips.filter(c => c.hasVideo !== false && !read.has(c)).map(clipRate));
+    const averages = [...read.keys()].map(c => c.fps);
+    const rates = [others, ...averages];
+    for (const [{ tickRate }, times] of read) {
+        rates.push(tickRate);
+        for (const n of [4, 24]) {
+            const spans = times.slice(n).map((time, i) => time - times[i]).sort((a, b) => a - b);
+            // To the millionth: at 23.98, film at 23.976 is out by a frame within minutes.
+            const usual = Math.round((n / spans[Math.floor((spans.length - 1) / 2)]) * 1e6) / 1e6;
+            // Twice the usual leaves room for frames that come early, where that's still well under 60.
+            rates.push(usual, usual * 2 <= STEADY_FPS / 2 ? usual * 2 : usual);
+        }
+    }
+    // A short file's average can come out a little high.
+    const least = Math.max(others, ...averages.map(fps => fps * 0.98));
+    // Two frames ffmpeg rounds to one place leave one. One in a thousand may go,
+    // as a stray early frame isn't worth a faster join. The millionth is for half a
+    // place, which a decimal can put just under.
+    const keeps = (times, rate) => times.length - new Set(times.map(time => Math.round(time * rate + 1e-6))).size <= times.length / 1000;
+    const all = [...read.values()];
+    const suits = (rate) => {
+        const failed = all.findIndex(times => !keeps(times, rate));
+        // It's likely to fail the next rate too, so it goes first.
+        if (failed > 0) all.unshift(...all.splice(failed, 1));
+        return failed < 0;
+    };
+    return [...new Set(rates)].filter(rate => rate >= least && rate < STEADY_FPS).sort((a, b) => a - b).find(suits)
+        ?? Math.max(STEADY_FPS, others, ...[...read.keys()].map(clipRate));
+}
+
 const floorMs = (seconds) => Math.max(0, Math.floor(seconds * 1000 + 1e-3) / 1000);
 
 /**
@@ -354,7 +397,7 @@ async function framesAt(ffmpegPath, request) {
  * Give a job the times of the frames its trims keep, which ffmpeg-args.js needs
  * to end the picture on the last one and hold it for as long as the source did:
  * a join's trimmed clips, or a conversion that trims a picture or takes a
- * single one. One of a whole file is given its real rate, where it states less.
+ * single one. A whole file or clip is given its real rate, where it states less.
  * `stopped` is asked between clips whether to carry on.
  *
  * @returns {Promise<string|null>} The first file whose trim keeps no frame at
@@ -364,6 +407,7 @@ async function framesAt(ffmpegPath, request) {
 async function readKeptEnds(ffmpegPath, job, stopped = () => false, timeout = CONVERT_TIMEOUT_MS) {
     if (job.join) {
         if (job.join.strategy !== "filter") return null;
+        const read = new Map();
         // One clip at a time, however many there are to join.
         for (const clip of job.join.clips) {
             if (stopped()) return null;
@@ -371,7 +415,16 @@ async function readKeptEnds(ffmpegPath, job, stopped = () => false, timeout = CO
             const { none, kept } = await keptEnds(ffmpegPath, clip, stopped, timeout);
             if (none) return clip.inputPath;
             clip.trim = { ...clip.trim, kept };
+            // A rate chosen for the join settles it.
+            if (job.join.output?.video?.fps || stopped()) continue;
+            if (averagesLess(clip)) {
+                // Too long to read, it's what's stated.
+                const times = await clipTimes(ffmpegPath, clip, stopped, timeout);
+                if (times) read.set(clip, times);
+                else clip.fps = Math.max(clip.fps, Math.min(STEADY_FPS, clip.tickRate));
+            } else if (checksClipRate(clip)) clip.quick = await quickerThanStated(ffmpegPath, clip, stopped, timeout);
         }
+        if (read.size > 0) job.join.rate = joinRate(job.join.clips, read);
     } else if (picksFrame(job)) {
         // Where ffmpeg-args.js takes a single frame from. Nothing is refused:
         // ffmpeg says for itself when there isn't one.

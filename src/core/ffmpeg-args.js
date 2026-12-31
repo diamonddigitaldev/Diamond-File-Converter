@@ -371,7 +371,8 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
     const width = spec.output?.video?.width ?? largest(clips, c => c.width);
     const height = spec.output?.video?.height ?? largest(clips, c => c.height);
     const fps = spec.output?.video?.fps
-        ?? largest([...clips, ...(clips.some(unevenlyTimed) ? [{ fps: STEADY_FPS }] : [])], c => c.fps)
+        ?? spec.rate   // from the clips' frames (frames.js, joinRate())
+        ?? largest(clips, clipRate)
         ?? DEFAULT_ASSEMBLE_FPS;
     const rate = spec.output?.audio?.sampleRate ?? largest(clips, c => c.sampleRate) ?? 48000;
 
@@ -412,6 +413,12 @@ function buildConcatChain(clips, spec, { wantsVideo, wantsAudio }) {
     chains.push(`${inputs.join("")}concat=n=${n}:v=${v}:a=${a}${outputs}`);
 
     return chains.join(";");
+}
+
+/** The rate a clip in a join needs: its average, or a steady one where that would leave frames out. */
+function clipRate(clip) {
+    const quick = clip.trim?.kept?.quick ?? clip.quick ?? 0;
+    return Math.max(clip.fps ?? 0, unevenlyTimed(clip) || quick > 0 ? steadyFor(clip.tickRate, quick) : 0);
 }
 
 function largest(clips, pick) {
@@ -542,6 +549,15 @@ function keepsTimes(job) {
         && !STEADY_CONTAINERS.has(target.ext);
 }
 
+/**
+ * The steady rate for a source whose own would leave frames out. `quick`, the pace
+ * its frames come at, was read in places, where a short burst can pass for it: only
+ * a source that states over 60 goes by it.
+ */
+function steadyFor(tickRate, quick) {
+    return tickRate > STEADY_FPS ? Math.max(STEADY_FPS, quick) : STEADY_FPS;
+}
+
 /** The steady rate the picture is put on: the one chosen, or one that's needed. */
 function steadyRate(job) {
     const target = formats.getFormat(job.output?.ext);
@@ -550,9 +566,7 @@ function steadyRate(job) {
     if (!ratesItself(job) || keepsTimes(job)) return null;
     if (losesFrames(job)) {
         if (target.kind === formats.KIND.IMAGE) return STEADY_IMAGE_FPS;
-        // Its pace was read in places, where a short burst can pass for it:
-        // only a source that states over 60 goes by it.
-        return job.inputMeta?.video?.tickRate > STEADY_FPS ? Math.max(STEADY_FPS, quickRate(job)) : STEADY_FPS;
+        return steadyFor(job.inputMeta?.video?.tickRate, quickRate(job));
     }
     const { fps, tickRate } = job.inputMeta?.video ?? {};
     if (Math.max(fps || 0, tickRate || 0) > most) return most;
@@ -592,6 +606,16 @@ function picksFrame(job) {
 function checksRate(job) {
     const { video, hasVideo, isStill } = job.inputMeta ?? {};
     return ratesItself(job) && !trimsPicture(job) && hasVideo !== false && !isStill && video?.tickRate > 0 && !unevenlyTimed(video);
+}
+
+/** The same for a clip in a join, which is read once it's known that its average is what it states. */
+function checksClipRate(clip) {
+    return !(clip.trim?.start > 0) && clip.trim?.end == null && clip.tickRate > 0;
+}
+
+/** Does a clip average less than it states? It has pauses, or states a rate that isn't real. */
+function averagesLess({ fps, tickRate }) {
+    return fps > 0 && fps < tickRate * 0.995;
 }
 
 /** Does it take reading the source's frames first (frames.js, readKeptEnds())? */
@@ -796,6 +820,10 @@ module.exports = {
     trimsPicture,
     picksFrame,
     checksRate,
+    checksClipRate,
+    averagesLess,
+    clipRate,
+    STEADY_FPS,
     readsFrames,
     frameTime,
     readInput,
