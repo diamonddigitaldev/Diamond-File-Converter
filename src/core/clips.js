@@ -30,7 +30,7 @@ function clipProblem(clips) {
         } catch (_) {
             return CLIP_UNREADABLE;
         }
-        if (now.size !== stamp?.size || now.mtimeMs !== stamp.mtimeMs) return `${path.basename(inputPath)} has changed. Add it again.`;
+        if (now.size !== stamp?.size || now.mtimeMs !== stamp.mtimeMs) return `${path.basename(inputPath)} has changed. Remove it and add it again.`;
     }
     return null;
 }

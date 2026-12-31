@@ -100,7 +100,7 @@ async function join(clips, strategy, whileRunning = () => {}) {
 }
 
 const GONE = "One of the clips can't be read.";
-const CHANGED = (clip) => `${path.basename(clip.inputPath)} has changed. Add it again.`;
+const CHANGED = (clip) => `${path.basename(clip.inputPath)} has changed. Remove it and add it again.`;
 const LATER = new Date(Date.now() + 60000);
 
 function assertRefused(result, words, what) {

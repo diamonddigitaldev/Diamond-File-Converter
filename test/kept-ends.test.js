@@ -151,11 +151,11 @@ test("a clip that changes while its frames are read is called changed, not a tri
     const { runSubmittedJoin, batches, exported } = submitting(async (_ffmpeg, one) => {
         changed = true;
         return one.join.clips[1].inputPath;
-    }, undefined, () => (changed ? "two.mp4 has changed. Add it again." : null));
+    }, undefined, () => (changed ? "two.mp4 has changed. Remove it and add it again." : null));
     const clip = { inputPath: "one.mp4", trim: { start: 1, end: 3 }, duration: 10, hasVideo: true, hasAudio: false, width: 128, height: 32, fps: 25 };
     const spec = { id: "join", clips: [clip, { ...clip, inputPath: "two.mp4" }], strategy: "filter", targetExt: "mp4", output: { dir: "out", name: "joined" } };
     const joined = await batches.run("join", "join", () => runSubmittedJoin(spec), "join");
-    assert.deepEqual([joined.status, joined.error, exported.length], [job.STATUS.ERROR, "two.mp4 has changed. Add it again.", 0]);
+    assert.deepEqual([joined.status, joined.error, exported.length], [job.STATUS.ERROR, "two.mp4 has changed. Remove it and add it again.", 0]);
 });
 
 test("a cancelled card isn't read, and doesn't hold up the next batch", async () => {

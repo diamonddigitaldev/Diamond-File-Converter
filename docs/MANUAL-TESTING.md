@@ -3465,7 +3465,7 @@ You need `clip.mov` and `clip.avi` in one folder, and a text file renamed to `ba
 - [ ] Convert `bad.mp4` to MKV. The card says "Failed: This file can't be read." and all
       of it fits.
 - [ ] In Join, add two videos of different sizes. Replace the second with a text file of the
-      same name, then press **Join**. It says the clip "has changed. Add it again."
+      same name, then press **Join**. It says the clip "has changed. Remove it and add it again."
 - [ ] In Join, add three videos that match, so it says they'll be joined without
       re-encoding. Delete the second one's file, then press **Join**. It says "One of the
       clips can't be read." and no joined file is made. Put the file back and press
