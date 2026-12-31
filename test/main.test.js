@@ -269,7 +269,7 @@ test("conflict: \"File Already Exists\" is asked in the page, and carries the ab
     const renderer = fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8");
 
     assert.ok(!/showMessageBox/.test(main), "no native box: \"File Already Exists\" is asked in the page");
-    assert.match(main, /win\.webContents\.send\(IPC\.CONFLICT_ASK, \{ id, name: path\.basename\(candidatePath\), isDirectory: !job\.join && formats\.producesDirectory\(job\.mode\),\s*source: job\.join \? null : path\.basename\(job\.inputPath\) \}\)/,
+    assert.match(main, /win\.webContents\.send\(IPC\.CONFLICT_ASK, \{ id, name: path\.basename\(candidatePath\), isDirectory: isFolder\(candidatePath, job\),\s*source: job\.join \? null : path\.basename\(job\.inputPath\) \}\)/,
         "main asks the page, with the names only");
     assert.match(renderer, /body: `\$\{name\} already exists\.`,\s*[^]{0,80}?detail: \(isDirectory \? "It's a folder\. " : ""\) \+ \(source \? `You're converting \$\{source\}\.` : "You're joining clips\."\),/,
         "the prompt says which file it's about");
@@ -278,6 +278,21 @@ test("conflict: \"File Already Exists\" is asked in the page, and carries the ab
     const { applyConflictChoice } = require("../src/core/batches");
     assert.deepEqual(applyConflictChoice("skip"), { action: "skip" },
         "Skip must settle the card as Skipped, which the runner already knows how to do");
+});
+
+test("conflict: the prompt calls it a folder when that's what is there", (t) => {
+    const main = fs.readFileSync(path.join(__dirname, "..", "src", "main.js"), "utf8");
+    const code = /^function isFolder\([\s\S]*?^}/m.exec(main)[0];
+    const isFolder = new Function("fs", "formats", `${code} return isFolder;`)(fs, { producesDirectory: (mode) => mode === "frames" });
+    const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "dfc-folder-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(dir, "clip.mp4"));
+    fs.writeFileSync(path.join(dir, "clip"), "a file");
+    assert.equal(isFolder(path.join(dir, "clip.mp4"), { mode: "video" }), true, "a folder where a video would go");
+    assert.equal(isFolder(path.join(dir, "clip.mp4"), { join: {} }), true, "or a joined one");
+    assert.equal(isFolder(path.join(dir, "clip"), { mode: "frames" }), false, "a file where images would go");
+    assert.equal(isFolder(path.join(dir, "later"), { mode: "frames" }), true, "a folder that isn't made yet");
+    assert.equal(isFolder(path.join(dir, "later.mp4"), { mode: "video" }), false);
 });
 
 test("conflict: Cancel All ends the run, not just the file it was answered on", () => {

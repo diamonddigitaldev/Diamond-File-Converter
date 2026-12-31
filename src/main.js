@@ -196,6 +196,15 @@ function resolveConflict(job, candidatePath, look) {
 const conflictAsks = new Map();
 let conflictAskId = 0;
 
+/** Whether what has the name is a folder, or will be when another conversion is still to write it. */
+function isFolder(candidatePath, job) {
+    try {
+        return fs.statSync(candidatePath).isDirectory();
+    } catch (_) {
+        return !job.join && formats.producesDirectory(job.mode);
+    }
+}
+
 /**
  * Ask the page about a file and what would write it (no source for a join),
  * and resolve with its answer, { choice, all }. With no window
@@ -207,7 +216,7 @@ function askPage(candidatePath, job) {
     const id = ++conflictAskId;
     return new Promise((resolve) => {
         conflictAsks.set(id, resolve);
-        win.webContents.send(IPC.CONFLICT_ASK, { id, name: path.basename(candidatePath), isDirectory: !job.join && formats.producesDirectory(job.mode),
+        win.webContents.send(IPC.CONFLICT_ASK, { id, name: path.basename(candidatePath), isDirectory: isFolder(candidatePath, job),
             source: job.join ? null : path.basename(job.inputPath) });
     });
 }
