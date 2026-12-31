@@ -99,6 +99,18 @@ test("cards are queued in their own order, whichever file's details arrive first
     assert.deepEqual(h.exported, ["a", "b", "c"]);
 });
 
+test("frames are read in the cards' order, so the first card doesn't wait for the others'", async () => {
+    const details = {};
+    const { runSubmittedJob, batches, exported } = submitting(undefined, (file) => new Promise((resolve) => { details[file] = () => resolve(INPUT_META); }));
+    const readFirst = [];
+    onStart = (file) => { if (!readFirst.some(([f]) => f === file)) readFirst.push([file, exported.length]); };
+    const all = Promise.all(["a", "b", "c"].map(id => batches.run("batch", id, () => runSubmittedJob({ ...card(id, { fps: 10 }), inputMeta: undefined }))));
+    for (const file of ["c.mp4", "b.mp4", "a.mp4"]) { details[file](); await new Promise(setImmediate); }
+    await all;
+    assert.deepEqual(readFirst, [["a.mp4", 0], ["b.mp4", 1], ["c.mp4", 2]], "each is converting before the next is read");
+    assert.deepEqual(exported, ["a", "b", "c"]);
+});
+
 test("a card cancelled or refused doesn't hold up the ones after it, or let them past the ones before", async () => {
     const h = arriving(["a", "b", "c", "d"]);
     h.details.d();

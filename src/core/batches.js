@@ -81,6 +81,13 @@ class Batches {
         }
     }
 
+    /** Resolves once every earlier job of the batch is with the runner, or never will be. */
+    turn(jobId) {
+        const { before, taken } = this.byJob.get(jobId).turns.get(jobId);
+        // Cancelling a job takes its turn, so it needn't wait to be told.
+        return Promise.race([before, taken]);
+    }
+
     /**
      * Hand a job to the runner once every earlier one of its batch has been, or
      * won't be. Their details are read at once and arrive in any order, and of
@@ -89,13 +96,10 @@ class Batches {
      * @returns {Promise<object | null>} What it settled as, or null when it was cancelled first.
      */
     async queueInTurn(jobId, queue) {
-        const batch = this.byJob.get(jobId);
-        const { before, taken, take } = batch.turns.get(jobId);
-        // Cancelling a job takes its turn, so it needn't wait to be told.
-        await Promise.race([before, taken]);
+        await this.turn(jobId);
         if (this.isCancelled(jobId)) return null;
         const settled = queue();
-        take();
+        this.byJob.get(jobId).turns.get(jobId).take();
         return settled;
     }
 

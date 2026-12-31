@@ -800,6 +800,7 @@ test("runner: a file ffmpeg couldn't open is said in plain words", () => {
     ].join("\n")), plain);
     assert.equal(lastMeaningfulLine(`${opening}Invalid data found when processing input`), plain);
     assert.equal(lastMeaningfulLine(`${opening}End of file`), plain);
+    assert.equal(lastMeaningfulLine(`${opening}End of file`, true), "One of the clips can't be read.");
     // One that's gone isn't damaged.
     assert.match(lastMeaningfulLine(`${opening}No such file or directory`), /No such file or directory$/);
 });

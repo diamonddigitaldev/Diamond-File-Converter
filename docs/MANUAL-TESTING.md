@@ -3462,6 +3462,8 @@ You need `clip.mov` and `clip.avi` in one folder, and a text file renamed to `ba
       dark themes, with the card selected and not.
 - [ ] Convert `bad.mp4` to MKV. The card says "Failed: This file can't be read." and all
       of it fits.
+- [ ] In Join, add two videos of different sizes. Replace the second with a text file of the
+      same name, then press **Join**. It says "One of the clips can't be read."
 - [ ] Start three long conversions, each from its own card, then a fourth with the bar's
       **Convert**. Press the bar's **Cancel**. All four stop, and "Conversion cancelled."
       shows once.

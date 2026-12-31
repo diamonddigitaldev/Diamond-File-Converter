@@ -319,6 +319,8 @@ async function runSubmittedJob(spec) {
         return { jobId: job.id, status: STATUS.ERROR, error: validation.errors[0] };
     }
 
+    // Read in the cards' order too, or the first card could wait for every other's.
+    await batches.turn(job.id);
     const empty = await readKeptEndsInTurn(job);
 
     // Cancelled while its details were being read: the runner never had it.

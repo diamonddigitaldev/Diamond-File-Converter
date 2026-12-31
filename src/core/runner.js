@@ -435,7 +435,7 @@ class JobRunner extends EventEmitter {
                 this._cleanupPartial(writePath);
                 this._finish(job, {
                     status: STATUS.ERROR,
-                    error: lastMeaningfulLine(entry.stderr) || `ffmpeg exited with code ${code}.`,
+                    error: lastMeaningfulLine(entry.stderr, Boolean(job.join)) || `ffmpeg exited with code ${code}.`,
                 });
             }
 
@@ -722,10 +722,12 @@ function withoutComponent(line) {
  * This used to take the last non-empty stderr line, which is reliably
  * "Conversion failed!" — ffmpeg's verdict, never its reason. A file the decoder
  * could not read reported nothing at all about why.
+ * @param {string} stderr
+ * @param {boolean} [joining] A join has several files, and no card to say which.
  */
-function lastMeaningfulLine(stderr) {
+function lastMeaningfulLine(stderr, joining = false) {
     if (!stderr) return null;
-    if (STDERR_UNREADABLE.test(stderr)) return "This file can't be read.";
+    if (STDERR_UNREADABLE.test(stderr)) return joining ? "One of the clips can't be read." : "This file can't be read.";
 
     const lines = stderr.split(/\r?\n/)
         .map(l => l.trim())
