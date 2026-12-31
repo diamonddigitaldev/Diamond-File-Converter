@@ -79,9 +79,6 @@
         <!-- Convert: its drop target, the selection bar, the grid and the action bar. -->
         <div id="convert-view" class="convert-view">
 
-        <!-- Empty state: the kit's drop zone (renderer.js, kit.ui.dropZone()) -->
-        <div id="empty-state" class="empty-state"></div>
-
         <!-- The bulk bar (Bulk Edit), shown when a selection exists -->
         <div id="bulk-bar" class="bulk-bar d-none">
             <input type="checkbox" id="bulk-select-all" class="form-check-input card-select" title="Select all">
@@ -100,8 +97,10 @@
             </div>
         </div>
 
-        <!-- The grid -->
-        <div id="grid-scroll" class="grid-scroll d-none">
+        <!-- The grid, in the kit's list box: it scrolls inside, and lights while
+             files are over Convert. Empty, the kit's drop zone fills it
+             (renderer.js, kit.ui.dropZone()). -->
+        <div id="convert-box" class="kit-list-box">
             <div id="job-grid" class="job-grid"></div>
         </div>
 
@@ -113,19 +112,19 @@
         <!-- Join: an ordered list of clips that become one file. Deliberately a
              list and not a canvas — the order is the whole model. -->
         <div id="join-view" class="join-view">
-            <!-- The same drop zone as Convert's, from the kit (renderer.js,
-                 setupJoin): only the icon and the label change. -->
-            <div id="join-empty" class="empty-state"></div>
-
-            <div id="join-body" class="join-body d-none">
-                <div class="join-scroll">
-                    <ol id="join-list" class="join-list"></ol>
-                    <button id="btn-join-add-more" class="btn btn-sm btn-secondary join-add-more d-inline-flex align-items-center gap-1">
-                        <span class="material-icons-round" style="font-size:16px" aria-hidden="true">add</span><span>Add More</span>
-                    </button>
+            <div class="join-body">
+                <!-- The same box and drop zone as Convert's, from the kit
+                     (renderer.js, setupJoin): only the icon and the label change. -->
+                <div id="join-box" class="kit-list-box">
+                    <div id="join-clips" class="d-none">
+                        <ol id="join-list" class="join-list"></ol>
+                        <button id="btn-join-add-more" class="btn btn-sm btn-secondary join-add-more d-inline-flex align-items-center gap-1">
+                            <span class="material-icons-round" style="font-size:16px" aria-hidden="true">add</span><span>Add More</span>
+                        </button>
+                    </div>
                 </div>
 
-                <aside class="join-side">
+                <aside id="join-side" class="join-side d-none">
                     <div id="join-plan" class="join-plan" role="status"></div>
 
                     <label class="form-label" for="join-format">Join into</label>

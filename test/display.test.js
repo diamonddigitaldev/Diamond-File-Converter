@@ -868,7 +868,7 @@ function convertHarness(statuses) {
     vm.runInContext(`
         let jobs = statuses.map((status, i) => ({ id: String(i), filePath: i + ".wav", targetExt: "mp3", status, progress: 0 }));
         let selection = new Set(), converting = false, inFlight = new Set(), lastRun = [], runListed = "", bar = null, made = 0;
-        let joinRunning = null, joinProgress = null;
+        let joinRunning = null, joinProgress = null, convertZone = {};
         const actionBar = { update: (state) => { bar = state; } };
         const main = {};
         const api = {

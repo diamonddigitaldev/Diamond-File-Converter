@@ -38,14 +38,10 @@ a {
 
 /* ── Convert ───────────────────────────────────────────────────────────────── */
 
-/* The Convert view: its drop target, the selection bar, the grid and the
-   action bar, one column in the kit's content area. The grid scrolls, not the
-   view, so the bars stay put. */
+/* The Convert view: the selection bar, the grid in the kit's list box and the
+   action bar. The kit makes it a column, and the box scrolls inside, so the
+   bars stay put. */
 .convert-view {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    min-height: 0;
     gap: 0.75rem;
 }
 
@@ -116,22 +112,6 @@ a {
     border-top: 1px solid var(--bs-border-color);
 }
 
-.empty-state {
-    flex: 1 1 auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 0;
-}
-
-/* Once there are cards the whole grid area is the drop target, so there is no
-   separate zone to aim at: lit while files are over Convert (.drag-over, the
-   kit's, on its drop area). */
-.convert-view.drag-over .grid-scroll {
-    border-color: rgba(var(--accent-rgb), var(--wash-active-border));
-    background-color: rgba(var(--accent-rgb), var(--wash-active-fill));
-}
-
 /* ── Bulk edit bar ───────────────────────────────────────────────────────── */
 
 /* It wraps rather than breaking its words over two lines, laid out as the kit's
@@ -189,17 +169,6 @@ a {
 }
 
 /* ── Grid ────────────────────────────────────────────────────────────────── */
-
-.grid-scroll {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    border: 1px solid var(--bs-border-color);
-    border-radius: var(--radius-card);
-    padding: 0.85rem;
-    transition: border-color var(--dur-state) var(--ease-state),
-                background-color var(--dur-state) var(--ease-state);
-}
 
 .job-grid {
     display: grid;
@@ -623,9 +592,7 @@ a {
 
 .join-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 
-.join-body { flex: 1 1 auto; min-height: 0; display: flex; gap: 1rem; }
-
-.join-scroll { flex: 1 1 auto; min-width: 0; overflow-y: auto; padding-right: 0.25rem; }
+.join-body { flex: 1 1 auto; min-height: 0; display: flex; gap: 0.75rem; }
 
 .join-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
 
@@ -688,8 +655,8 @@ a {
     flex: 0 0 17rem;
     display: flex;
     flex-direction: column;
-    padding-left: 1rem;
-    border-left: 1px solid var(--bs-border-color);
+    /* Room for a focus ring, which the scrolling would cut off. */
+    padding-left: 0.25rem;
     overflow-y: auto;
 }
 
@@ -712,8 +679,8 @@ a {
 .join-progress-text { margin-top: 0.35rem; font-size: 0.8rem; text-align: left; opacity: 0.75; }
 
 /* While a join runs the list can't change, and looks it. */
-.join-scroll > * { transition: opacity var(--dur-state) var(--ease-state); }
-.join-scroll.is-locked > * { opacity: 0.5; }
+#join-clips { transition: opacity var(--dur-state) var(--ease-state); }
+#join-clips[inert] { opacity: 0.5; }
 
 .join-actions { margin-top: auto; padding-top: 0.9rem; display: flex; gap: 0.5rem; justify-content: flex-end; }
 

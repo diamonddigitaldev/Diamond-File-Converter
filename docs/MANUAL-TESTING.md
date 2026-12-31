@@ -3384,3 +3384,36 @@ You need two phone videos of different sizes.
       still for a while. Join the recording to another video. The window moves as
       smoothly as in the recording.
 - [ ] Join several long videos, and press **Cancel** straight away. It stops at once.
+
+## electron-kit 0.1.0-beta.18, and a box for the files (2026-12-31)
+
+- **Convert's cards and Join's clips sit in the kit's box.** It scrolls inside, and
+  everything around it stays put. While files are dragged over the section, the box's
+  border turns dashed in the accent colour.
+- **With no files, the drop zone fills the view.**
+- **Join's list has a border,** as Convert's has. The line beside its panel is gone.
+- **A damaged settings file no longer stops the app opening.**
+- **Toasts have new sizes,** with the icon and the close button level with the text.
+
+> **Status: not yet run by hand.** The layout, scrolling and drops made by a script are
+> checked in the running app. A real drag from Explorer isn't.
+
+You need a folder of about 20 videos.
+
+- [ ] Open Convert with nothing added. The dashed box fills the view. Drag a file from
+      Explorer near its edge. The box lights up, and the file is added when you drop it.
+- [ ] Do the same in Join.
+- [ ] Add all the videos to Convert. Scroll them. The bar above and the one below stay
+      where they are, and the scrollbar is inside the box, clear of its corners.
+- [ ] Drag another file over the cards. The box's border turns dashed in the accent
+      colour, and nothing moves. Drag it away again. The border goes back.
+- [ ] Drag a file over, press Esc before you let go. The border goes back.
+- [ ] Select two cards, then click the space between cards. Nothing is selected.
+- [ ] Add all the videos to Join and scroll them. The panel on the right stays put.
+- [ ] Drag another file over Join. The list's box lights up, and the file is added at
+      the end.
+- [ ] Press **Clear** in Join and **Clear All** in Convert. The drop zone fills the view
+      again.
+- [ ] Make the window as small as it goes, and look at both sections with and without
+      files. Nothing is cut off.
+- [ ] Look at all of it in both light and dark themes.

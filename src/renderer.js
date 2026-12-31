@@ -387,12 +387,14 @@ function setTarget(ids, targetExt) {
 
 // -- Rendering ---------------------------------------------------------------
 
-/** Show the grid or its empty state, and the bar while there's anything for it to say. */
+/** Convert's drop zone (kit.ui.dropZone()), made as the page starts. */
+let convertZone = null;
+
+/** Show the grid or its drop zone, and the bar while there's anything for it to say. */
 function renderFrame() {
     const hasJobs = jobs.length > 0;
 
-    $("empty-state").classList.toggle("d-none", hasJobs);
-    $("grid-scroll").classList.toggle("d-none", !hasJobs);
+    convertZone.hidden = hasJobs;
     // With every card removed, files still converting keep the bar, and its Cancel.
     $("action-bar").classList.toggle("d-none", !hasJobs && inFlight.size === 0);
 }
@@ -1874,8 +1876,9 @@ function joinClipSpan(clip) {
 
 function renderJoin() {
     const hasClips = joinClips.length > 0;
-    $("join-empty").classList.toggle("d-none", hasClips);
-    $("join-body").classList.toggle("d-none", !hasClips);
+    joinZone.hidden = hasClips;
+    $("join-clips").classList.toggle("d-none", !hasClips);
+    $("join-side").classList.toggle("d-none", !hasClips);
     if (!hasClips) {
         $("join-plan").className = "join-plan";
         $("join-plan").textContent = "";
@@ -2227,14 +2230,12 @@ function renderJoinActions() {
  * the clip list (order, trims, removing, Add More) and the side's fields. The
  * list is made inert rather than each control disabled, so the rows keep their
  * own disabled states (the first row's Move Up) for when it unlocks. The
- * scroller itself stays live: an inert scroller takes its scrollbar and wheel
+ * box around it stays live: an inert scroller takes its scrollbar and wheel
  * with it, and a long list needs to be looked through while it joins.
  */
 function renderJoinLock() {
     const locked = Boolean(joinRunning);
-    const scroll = document.querySelector("#join-body .join-scroll");
-    for (const child of scroll.children) child.inert = locked;
-    scroll.classList.toggle("is-locked", locked);
+    $("join-clips").inert = locked;
     for (const id of ["join-format", "join-name", "btn-join-browse"]) $(id).disabled = locked;
 }
 
@@ -2295,6 +2296,8 @@ async function runJoin() {
 
 /** Join's progress bar (kit.ui.progress()), made in setupJoin. */
 let joinProgress = null;
+/** Join's drop zone (kit.ui.dropZone()), made in setupJoin. */
+let joinZone = null;
 
 function setupJoin() {
     joinProgress = kit.ui.progress({ label: "Joining" });
@@ -2303,13 +2306,13 @@ function setupJoin() {
     // The same drop zone as Convert's, from the kit, so the two sections read
     // as one app: only the icon and the label change. Files dropped anywhere
     // in Join, or picked with its button, join the list.
-    const { zone } = kit.ui.dropZone($("join-view"), {
+    joinZone = kit.ui.dropZone($("join-view"), {
         onPaths: addJoinPaths,
         icon: "merge_type",
         label: "Drag & Drop Files to Join Here",
         onBrowse: browseJoinFiles,
-    });
-    $("join-empty").append(zone);
+    }).zone;
+    $("join-box").prepend(joinZone);
 
     $("btn-join-add-more").addEventListener("click", browseJoinFiles);
     $("btn-join-clear").addEventListener("click", () => { joinClips = []; renderJoin(); });
@@ -2431,13 +2434,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     // against a stray drop navigating the window to the file. Join takes its
     // own (setupJoin). While files are over Convert, it's lit (.drag-over), so
     // a grid with cards is the target too.
-    const { zone } = kit.ui.dropZone($("convert-view"), {
+    convertZone = kit.ui.dropZone($("convert-view"), {
         onPaths: (paths) => ingestFromAnywhere(paths),
         icon: "swap_horiz",
         label: "Drag & Drop Files or Folders Here",
         onBrowse: () => browseFiles(),
-    });
-    $("empty-state").append(zone);
+    }).zone;
+    $("convert-box").prepend(convertZone);
 
     // The header's Add Files and Add Folder serve both sections, so they take
     // the same reading as a drop: whichever section is showing gets the files.
@@ -2528,8 +2531,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
 
     // Clicking the grid background clears the selection.
-    $("grid-scroll").addEventListener("click", (e) => {
-        if (e.target === $("grid-scroll") || e.target === $("job-grid")) clearSelection();
+    $("convert-box").addEventListener("click", (e) => {
+        if (e.target === $("convert-box") || e.target === $("job-grid")) clearSelection();
     });
 
     // The grid's own keys, through the kit's guard: never while someone types
