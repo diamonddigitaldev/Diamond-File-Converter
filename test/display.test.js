@@ -909,6 +909,32 @@ function convertHarness(statuses) {
     };
 }
 
+test("join: what's kept goes under the two boxes only when it doesn't fit between them", () => {
+    const renderer = fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8").replace(/\r\n/g, "\n");
+    const fn = (name) => renderer.match(new RegExp(`\\n(function ${name}\\([^]*?\\n\\})`))[1];
+    // Two boxes of 120px and two gaps of 12px, beside a text of 113px: 377px in all.
+    const context = vm.createContext({ getComputedStyle: () => ({ columnGap: "12px" }) });
+    vm.runInContext(["fitsBetween", "fitJoinKept"].map(fn).join("\n"), context);
+    const under = (clientWidth, offsetWidth) => {
+        let is = null;
+        const row = { clientWidth, querySelectorAll: () => [{ offsetWidth: 120 }, { offsetWidth: 120 }], classList: { toggle: (name, on) => { is = [name, on]; } } };
+        context.fitJoinKept(row, { offsetWidth });
+        return is;
+    };
+    assert.deepEqual(under(377, 113), ["kept-under", false]);
+    assert.deepEqual(under(376, 113), ["kept-under", true]);
+    // A shorter text stays between them in the same space.
+    assert.deepEqual(under(376, 90), ["kept-under", false]);
+    assert.deepEqual(under(353, 90), ["kept-under", true]);
+    assert.equal(under(0, 113), null, "a panel that isn't showing is left as it was");
+    // It's asked at every width, about the longest text the clip can give, and the class moves the text.
+    assert.match(renderer, /new ResizeObserver\(\(\) => fitJoinKept\(fields, ruler\)\)\.observe\(fields\);/);
+    assert.ok(renderer.includes('textContent: `Keeping ${display.formatTimecode(Math.floor(duration)) ?? "0:00"}.000`'));
+    const css = fs.readFileSync(path.join(__dirname, "..", "src", "styles.css"), "utf8");
+    assert.match(css, /\.trim-fields\.kept-under \{ flex-wrap: wrap;/);
+    assert.match(css, /\.trim-fields\.kept-under \.trim-kept \{ order: 1; flex: 1 0 100%;/);
+});
+
 test("card: its Convert converts that file alone, and its Cancel stops that file alone", async () => {
     const h = convertHarness(["pending", "pending", "pending"]);
     h.press("1", "Convert");

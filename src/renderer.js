@@ -1092,9 +1092,18 @@ function renderKept() {
 function fitKept() {
     const kept = $("jm-trim-kept"), row = kept.parentElement;
     if (!row.clientWidth) return;
+    kept.classList.toggle("stacked", kept.childElementCount > 1 && !fitsBetween(row, $("jm-trim-kept-ruler")));
+}
+
+/** Whether a text, measured by its ruler, fits between a trim's two boxes with its gaps. */
+function fitsBetween(row, ruler) {
     const boxes = [...row.querySelectorAll(".trim-field")].reduce((sum, field) => sum + field.offsetWidth, 0);
-    const room = row.clientWidth - boxes - 2 * parseFloat(getComputedStyle(row).columnGap);
-    kept.classList.toggle("stacked", kept.childElementCount > 1 && $("jm-trim-kept-ruler").offsetWidth > room);
+    return ruler.offsetWidth <= row.clientWidth - boxes - 2 * parseFloat(getComputedStyle(row).columnGap);
+}
+
+/** In Join, what's kept goes under the two boxes only when it doesn't fit between them. */
+function fitJoinKept(row, ruler) {
+    if (row.clientWidth) row.classList.toggle("kept-under", !fitsBetween(row, ruler));
 }
 
 function setFrameMode(next) {
@@ -2007,7 +2016,14 @@ function buildJoinTrim(clip, metaLine, toggle) {
     const endField = field("end", "End");
     const kept = el("span", "trim-kept text-body-secondary");
     const fields = el("div", "trim-fields");
-    fields.append(startField.wrap, kept, endField.wrap);
+    // As in Advanced Options, the longest text this clip can give settles where
+    // it goes, so it never moves during a drag.
+    const ruler = el("span", "trim-kept kept-ruler", {
+        textContent: `Keeping ${display.formatTimecode(Math.floor(duration)) ?? "0:00"}.000`,
+    });
+    ruler.setAttribute("aria-hidden", "true");
+    fields.append(startField.wrap, kept, ruler, endField.wrap);
+    new ResizeObserver(() => fitJoinKept(fields, ruler)).observe(fields);
 
     const error = el("div", "form-text text-danger d-none", { id: `${uid}-error`, role: "alert" });
 
