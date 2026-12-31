@@ -2622,11 +2622,12 @@ kitApi.onFilesOpened((filePaths) => {
 // the kit (kit.ui.confirm()'s batch form), one at a time. Escape, the backdrop
 // and the close button mean Cancel All, as v1's box did; Save as New is the
 // safe answer, and takes the focus.
-api.onConflictAsk(async ({ id, name, source }) => {
+api.onConflictAsk(async ({ id, name, isDirectory, source }) => {
     const answer = await kit.ui.confirm({
         title: "File Already Exists",
         body: `${name} already exists.`,
-        detail: source ? `You're converting ${source}.` : "You're joining clips.",
+        // Overwrite replaces a folder with everything in it.
+        detail: (isDirectory ? "It's a folder. " : "") + (source ? `You're converting ${source}.` : "You're joining clips."),
         icon: "file_copy",
         choices: [
             { value: "cancelAll", label: "Cancel All" },

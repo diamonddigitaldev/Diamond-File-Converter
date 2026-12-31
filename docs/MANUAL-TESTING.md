@@ -3456,6 +3456,8 @@ You need `clip.mov` and `clip.avi` in one folder, and a text file renamed to `ba
       `clip.mp4` in between. Each time, **File Already Exists** says "You're converting
       clip.avi."
 - [ ] Join two clips over a file that's already there. It says "You're joining clips."
+- [ ] Convert `clip.mov` to PNG twice. The second time it says "clip already exists. It's
+      a folder. You're converting clip.mov."
 - [ ] Set a video to PNG. The image count on its card is easy to read in the light and
       dark themes, with the card selected and not.
 - [ ] Convert `bad.mp4` to MKV. The card says "Failed: This file can't be read." and all

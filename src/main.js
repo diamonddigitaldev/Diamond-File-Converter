@@ -207,7 +207,8 @@ function askPage(candidatePath, job) {
     const id = ++conflictAskId;
     return new Promise((resolve) => {
         conflictAsks.set(id, resolve);
-        win.webContents.send(IPC.CONFLICT_ASK, { id, name: path.basename(candidatePath), source: job.join ? null : path.basename(job.inputPath) });
+        win.webContents.send(IPC.CONFLICT_ASK, { id, name: path.basename(candidatePath), isDirectory: !job.join && formats.producesDirectory(job.mode),
+            source: job.join ? null : path.basename(job.inputPath) });
     });
 }
 

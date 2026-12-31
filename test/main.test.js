@@ -269,9 +269,9 @@ test("conflict: \"File Already Exists\" is asked in the page, and carries the ab
     const renderer = fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8");
 
     assert.ok(!/showMessageBox/.test(main), "no native box: \"File Already Exists\" is asked in the page");
-    assert.match(main, /win\.webContents\.send\(IPC\.CONFLICT_ASK, \{ id, name: path\.basename\(candidatePath\), source: job\.join \? null : path\.basename\(job\.inputPath\) \}\)/,
+    assert.match(main, /win\.webContents\.send\(IPC\.CONFLICT_ASK, \{ id, name: path\.basename\(candidatePath\), isDirectory: !job\.join && formats\.producesDirectory\(job\.mode\),\s*source: job\.join \? null : path\.basename\(job\.inputPath\) \}\)/,
         "main asks the page, with the names only");
-    assert.match(renderer, /body: `\$\{name\} already exists\.`,\s*detail: source \? `You're converting \$\{source\}\.` : "You're joining clips\.",/,
+    assert.match(renderer, /body: `\$\{name\} already exists\.`,\s*[^]{0,80}?detail: \(isDirectory \? "It's a folder\. " : ""\) \+ \(source \? `You're converting \$\{source\}\.` : "You're joining clips\."\),/,
         "the prompt says which file it's about");
     assert.match(renderer, /title: "File Already Exists",[\s\S]*?choices: \[\s*\{ value: "cancelAll", label: "Cancel All" \},\s*\{ value: "skip", label: "Skip This File" \},\s*\{ value: "overwrite", label: "Overwrite" \},\s*\{ value: "unique", label: "Save as New" \},\s*\],\s*cancel: "cancelAll",\s*defaultChoice: "unique",\s*applyToAll: true,/,
         "the prompt must offer a whole-run abort as well as a per-file answer, with Save as New the safe default");
