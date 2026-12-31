@@ -2378,6 +2378,13 @@ function setupScanOptions() {
     });
     popover.addEventListener("click", (e) => e.stopPropagation());
     document.addEventListener("click", () => { if (isOpen()) setOpen(false); });
+    // Empty, the drop zone fills the view and browses wherever it's clicked, so
+    // a click there to close the popover only closes it.
+    document.addEventListener("click", (e) => {
+        if (!isOpen() || !e.target.closest(".kit-drop-zone") || e.target.closest("button")) return;
+        setOpen(false);
+        e.stopPropagation();
+    }, true);
     document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && isOpen()) { setOpen(false); e.stopPropagation(); }
     }, true);
@@ -2419,11 +2426,13 @@ document.addEventListener("DOMContentLoaded", async () => {
         busy: () => (inFlight.size > 0 ? "A conversion is running." : joinRunning ? "A join is running." : null),
     });
 
+    // The formats come last: with them a change of view draws its section
+    // (onViewChange), and the drop zones it needs are made below without a wait.
+    const settings = await kitApi.getSettings();
     FORMATS = await api.getFormats();
     TARGETS = FORMATS.targetsByExt;
     DESCRIPTORS = FORMATS.descriptors;
 
-    const settings = await kitApi.getSettings();
     if (settings?.scan) scanPrefs = { ...scanPrefs, ...settings.scan };
     setupScanOptions();
     setupJoin();

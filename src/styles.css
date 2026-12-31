@@ -633,9 +633,16 @@ a {
 .join-trim-toggle .material-icons-round { font-size: 16px; }
 
 .join-clip-trim {
+    container-type: inline-size;
     margin-top: 0.6rem;
     padding-top: 0.6rem;
     border-top: 1px solid var(--bs-border-color);
+}
+
+/* In a narrow window, what's kept goes under the two boxes. */
+@container (max-width: 24rem) {
+    .join-clip-trim .trim-fields { flex-wrap: wrap; row-gap: 0.35rem; }
+    .join-clip-trim .trim-kept { order: 1; flex: 1 0 100%; padding-bottom: 0; }
 }
 
 .join-move { display: flex; flex-direction: column; flex-shrink: 0; }
@@ -757,6 +764,11 @@ a {
    its place so the dialog does not jump when one arrives. */
 .frame-preview img:not([src]) {
     min-width: 96px;
+}
+
+/* In a narrow clip in Join, two wide pictures still fit side by side. */
+.join-clip-trim .frame-preview img {
+    max-width: min(160px, 50cqw - 0.25rem);
 }
 
 /* Each picture is a button that opens it enlarged. */

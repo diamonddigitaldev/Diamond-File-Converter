@@ -3415,5 +3415,7 @@ You need a folder of about 20 videos.
 - [ ] Press **Clear** in Join and **Clear All** in Convert. The drop zone fills the view
       again.
 - [ ] Make the window as small as it goes, and look at both sections with and without
-      files. Nothing is cut off.
+      files. Nothing is cut off, even with a clip's **Trim** open in Join.
+- [ ] With no files, open the arrow beside **Add Folder**, then click the empty box. The
+      options close, and no file picker opens. Click it again. Now it does.
 - [ ] Look at all of it in both light and dark themes.

@@ -177,6 +177,13 @@ test("Convert's and Join's files are in the kit's list box, with the drop zone i
     }
 });
 
+test("a view changed while the page starts has its drop zones, and closing Folder Options never browses", () => {
+    const renderer = read("renderer.js");
+    const start = renderer.slice(renderer.indexOf("FORMATS = await api.getFormats();"), renderer.indexOf('$("convert-box").prepend(convertZone);'));
+    assert.equal(start.match(/\bawait\b/g).length, 1, "nothing is waited for between the formats and the drop zones");
+    assert.match(renderer, /if \(!isOpen\(\) \|\| !e\.target\.closest\("\.kit-drop-zone"\)[^]*?e\.stopPropagation\(\);\r?\n    \}, true\);/);
+});
+
 test("the kit's action bar can change Convert's words, so \"Convert 2 Selected\" is shown", () => {
     // A kit whose update() has no runLabel ignores it without a word: the
     // button would keep saying "Convert" while running only the selection.
