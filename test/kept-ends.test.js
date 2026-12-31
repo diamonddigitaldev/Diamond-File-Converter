@@ -36,7 +36,7 @@ const { readsFrames } = require("../src/core/ffmpeg-args");
 const { readKeptEnds } = require("../src/core/frames");
 
 /** main.js's own functions for a submitted job, with the runner replaced by a list. */
-function submitting(read = readKeptEnds) {
+function submitting(read = readKeptEnds, probe = async () => ({ ok: false, error: "not asked for" })) {
     const main = fs.readFileSync(path.join(__dirname, "..", "src", "main.js"), "utf8");
     const code = ["readKeptEndsInTurn", "noPicture", "runSubmittedJob", "runSubmittedJoin"].map((name) => {
         const found = new RegExp(`^(async )?function ${name}\\([\\s\\S]*?^}`, "m").exec(main);
@@ -48,7 +48,7 @@ function submitting(read = readKeptEnds) {
     const context = vm.createContext({
         ...job, path, batches, readsFrames, readKeptEnds: read,
         appSettings: () => ({ outputRouting: "alongside", outputDir: null, nameTemplate: "{name}", onConflict: "ask" }),
-        probe: { probe: async () => ({ ok: false, error: "not asked for" }) },
+        probe: { probe },
         kit: { log: { warn() {}, error() {} } },
         getFfmpegPath: () => "ffmpeg",
         runJobToCompletion: async (one) => { exported.push(one.id); return { jobId: one.id, status: job.STATUS.DONE }; },
@@ -74,6 +74,44 @@ test("a batch at another frame rate has its frames read one file at a time", asy
     assert.equal(new Set(started).size, 8, "every file is read");
     assert.equal(mostFiles, 1, "and never two at once");
     assert.equal(exported.length, 8, "and every card is still converted");
+});
+
+/** A batch whose files' details arrive when the test says. */
+function arriving(ids) {
+    const details = {};
+    const h = submitting(undefined, (file) => new Promise((resolve) => { details[file.replace(".mp4", "")] = () => resolve(INPUT_META); }));
+    const results = {};
+    for (const id of ids) {
+        h.batches.run("batch", id, () => h.runSubmittedJob({ id, inputPath: `${id}.mp4`, targetExt: "mkv" })).then((r) => { results[id] = r.status; });
+    }
+    return { ...h, details, results, settle: () => new Promise(setImmediate) };
+}
+
+test("cards are queued in their own order, whichever file's details arrive first", async () => {
+    const h = arriving(["a", "b", "c"]);
+    assert.deepEqual(Object.keys(h.details), ["a", "b", "c"], "every file is read at once");
+    h.details.c();
+    h.details.b();
+    await h.settle();
+    assert.deepEqual(h.exported, []);
+    h.details.a();
+    await h.settle();
+    assert.deepEqual(h.exported, ["a", "b", "c"]);
+});
+
+test("a card cancelled or refused doesn't hold up the ones after it, or let them past the ones before", async () => {
+    const h = arriving(["a", "b", "c", "d"]);
+    h.details.d();
+    h.details.c();
+    h.batches.cancelJob("b");
+    await h.settle();
+    assert.deepEqual(h.exported, [], "a is still being read");
+    h.batches.cancelJob("c");
+    await h.settle();
+    assert.equal(h.results.c, job.STATUS.CANCELLED, "a cancelled one doesn't wait its turn");
+    h.details.a();
+    await h.settle();
+    assert.deepEqual(h.exported, ["a", "d"], "b's details never arrived");
 });
 
 test("a batch with no trimmed picture to write reads nothing first", async () => {

@@ -42,10 +42,10 @@ const IPC = {
     APP_GET_FORMATS:      "app:get-formats",
 
     // "File Already Exists", asked in the page (a kit.ui.confirm() batch
-    // prompt) and answered back: main pushes { id, name, isDirectory }, and the
+    // prompt) and answered back: main pushes { id, name, source }, and the
     // page answers with (id, { choice, all }). The files the app is opened with
     // are the kit's files:opened.
-    CONFLICT_ASK:    "conflict:ask",     // push { id, name, isDirectory }
+    CONFLICT_ASK:    "conflict:ask",     // push { id, name, source }
     CONFLICT_ANSWER: "conflict:answer",  // invoke(id, { choice, all }) -> whether it was waiting
 };
 

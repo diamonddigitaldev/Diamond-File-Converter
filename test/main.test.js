@@ -269,8 +269,10 @@ test("conflict: \"File Already Exists\" is asked in the page, and carries the ab
     const renderer = fs.readFileSync(path.join(__dirname, "..", "src", "renderer.js"), "utf8");
 
     assert.ok(!/showMessageBox/.test(main), "no native box: \"File Already Exists\" is asked in the page");
-    assert.match(main, /win\.webContents\.send\(IPC\.CONFLICT_ASK, \{ id, name: path\.basename\(candidatePath\), isDirectory \}\)/,
-        "main asks the page, with the file's name only");
+    assert.match(main, /win\.webContents\.send\(IPC\.CONFLICT_ASK, \{ id, name: path\.basename\(candidatePath\), source: job\.join \? null : path\.basename\(job\.inputPath\) \}\)/,
+        "main asks the page, with the names only");
+    assert.match(renderer, /body: `\$\{name\} already exists\.`,\s*detail: source \? `You're converting \$\{source\}\.` : "You're joining clips\.",/,
+        "the prompt says which file it's about");
     assert.match(renderer, /title: "File Already Exists",[\s\S]*?choices: \[\s*\{ value: "cancelAll", label: "Cancel All" \},\s*\{ value: "skip", label: "Skip This File" \},\s*\{ value: "overwrite", label: "Overwrite" \},\s*\{ value: "unique", label: "Save as New" \},\s*\],\s*cancel: "cancelAll",\s*defaultChoice: "unique",\s*applyToAll: true,/,
         "the prompt must offer a whole-run abort as well as a per-file answer, with Save as New the safe default");
     const { applyConflictChoice } = require("../src/core/batches");
@@ -295,7 +297,7 @@ test("conflict: Cancel All ends the run, not just the file it was answered on", 
     assert.match(main, /IPC\.QUEUE_CANCEL_ALL, \(\) => batches\.cancelConversions\(\)\)/);
     assert.match(main, /IPC\.JOIN_RUN, \(_event, spec\) => batches\.run\(spec\.id, spec\.id, \(\) => runSubmittedJoin\(spec\), "join"\)\)/,
         "a join must say it's one, or Convert's Cancel stops it too");
-    assert.match(renderer, /abort: \{ onClick: \(\) => api\.cancelConversions\(\) \}/);
+    assert.match(renderer, /abort: \{ onClick: cancelConversions \}/);
     assert.match(renderer, /\$\("btn-join-cancel"\)\.addEventListener\("click", \(\) => \{ if \(joinRunning\) api\.cancelJob\(joinRunning\); \}\)/);
     assert.match(main, /app\.on\("will-quit", \(event\) => \{\s*if \(!runner \|\| runner\.activeCount === 0\) return;\s*event\.preventDefault\(\);\s*if \(!runner\.closing\) runner\.shutDown\(\)\.then\(\(\) => app\.quit\(\)\);/,
         "quitting stops everything, and waits for it");

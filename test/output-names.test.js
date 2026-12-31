@@ -16,7 +16,6 @@ const path = require("path");
 const { Batches } = require("../src/core/batches");
 const { JobRunner } = require("../src/core/runner");
 const { createJob, createJoinJob, CONFLICT, STATUS } = require("../src/core/job");
-const formats = require("../src/core/formats");
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -35,8 +34,7 @@ function harness(t, { concurrency = 4 } = {}) {
     });
     const runner = new JobRunner({
         concurrency,
-        conflictResolver: (job, candidate, look) =>
-            batches.resolveConflict(job, candidate, formats.producesDirectory(job.mode), look),
+        conflictResolver: (job, candidate, look) => batches.resolveConflict(job, candidate, look),
         spawn: (_ffmpeg, args) => {
             const source = path.basename(args[args.indexOf("-i") + 1]);
             const target = args[args.length - 1];

@@ -788,6 +788,22 @@ test("runner: a failure reports its cause, not ffmpeg's closing verdict", () => 
         "Error while filtering: Invalid data found when processing input");
 });
 
+test("runner: a file ffmpeg couldn't open is said in plain words", () => {
+    // Verbatim from the bundled build, but for the file's name.
+    const opening = "[in#0 @ 000001303de5c200] Error opening input: ";
+    const plain = "This file can't be read.";
+    assert.equal(lastMeaningfulLine([
+        "[mov,mp4,m4a,3gp,3g2,mj2 @ 000001303de5c3c0] moov atom not found",
+        `${opening}Invalid data found when processing input`,
+        "Error opening input file clip.mp4.",
+        "Error opening input files: Invalid data found when processing input",
+    ].join("\n")), plain);
+    assert.equal(lastMeaningfulLine(`${opening}Invalid data found when processing input`), plain);
+    assert.equal(lastMeaningfulLine(`${opening}End of file`), plain);
+    // One that's gone isn't damaged.
+    assert.match(lastMeaningfulLine(`${opening}No such file or directory`), /No such file or directory$/);
+});
+
 test("runner: the component prefix is stripped from a reason", () => {
     assert.equal(
         lastMeaningfulLine("[mp4 @ 0x55f1c8] Could not find tag for codec vp9 in stream #0\nConversion failed!"),

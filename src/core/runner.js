@@ -708,13 +708,16 @@ const STDERR_NOISE = [
 // they set off, so the first match is the root rather than a symptom.
 const STDERR_CAUSE = /(invalid data|no such file|permission denied|not found|unsupported|cannot |could not |unable to|does not (support|contain)|decode error|error while|error opening|error initializing|too large|out of memory)/i;
 
+// ffmpeg couldn't open the input at all: cut short, or not what its name says.
+const STDERR_UNREADABLE = /moov atom not found|error opening input: (invalid data found|end of file)/i;
+
 /** Strip ffmpeg's "[component @ 0x7f...]" prefix, which means nothing to a user. */
 function withoutComponent(line) {
     return line.replace(/^\[[^\]]*\]\s*/, "").trim();
 }
 
 /**
- * Why a run failed, in ffmpeg's own words.
+ * Why a run failed, in ffmpeg's own words, except for a file it couldn't open.
  *
  * This used to take the last non-empty stderr line, which is reliably
  * "Conversion failed!" — ffmpeg's verdict, never its reason. A file the decoder
@@ -722,6 +725,7 @@ function withoutComponent(line) {
  */
 function lastMeaningfulLine(stderr) {
     if (!stderr) return null;
+    if (STDERR_UNREADABLE.test(stderr)) return "This file can't be read.";
 
     const lines = stderr.split(/\r?\n/)
         .map(l => l.trim())

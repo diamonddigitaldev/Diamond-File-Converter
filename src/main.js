@@ -189,7 +189,7 @@ const batches = new Batches({
  * that already has them would mean fifty prompts.
  */
 function resolveConflict(job, candidatePath, look) {
-    return batches.resolveConflict(job, candidatePath, formats.producesDirectory(job.mode), look);
+    return batches.resolveConflict(job, candidatePath, look);
 }
 
 // The prompts the page has been asked and hasn't answered: id -> resolve.
@@ -197,16 +197,17 @@ const conflictAsks = new Map();
 let conflictAskId = 0;
 
 /**
- * Ask the page, and resolve with its answer, { choice, all }. With no window
+ * Ask the page about a file and what would write it (no source for a join),
+ * and resolve with its answer, { choice, all }. With no window
  * to ask, or once it closes, the answer is Cancel All: nobody can be asked.
  */
-function askPage(candidatePath, isDirectory) {
+function askPage(candidatePath, job) {
     const win = mainWindow();
     if (!win) return Promise.resolve({ choice: "cancelAll", all: false });
     const id = ++conflictAskId;
     return new Promise((resolve) => {
         conflictAsks.set(id, resolve);
-        win.webContents.send(IPC.CONFLICT_ASK, { id, name: path.basename(candidatePath), isDirectory });
+        win.webContents.send(IPC.CONFLICT_ASK, { id, name: path.basename(candidatePath), source: job.join ? null : path.basename(job.inputPath) });
     });
 }
 
@@ -323,7 +324,8 @@ async function runSubmittedJob(spec) {
     if (batches.isCancelled(job.id)) return { jobId: job.id, status: STATUS.CANCELLED };
     if (empty) return noPicture(job, empty);
 
-    const result = await runJobToCompletion(job);
+    const result = await batches.queueInTurn(job.id, () => runJobToCompletion(job));
+    if (!result) return { jobId: job.id, status: STATUS.CANCELLED };
 
     // Failures are reported on the card and in a toast, not as a blocking
     // dialog. v1 opened one modal per failed file mid-queue, which with a

@@ -75,3 +75,9 @@ test("copy: the line over a trim's slider is in Title Case, in Advanced Options 
     assert.equal(describeOutput("frames", { start: 0, end: 4.4 }, meta), "About 110 Images");
     assert.equal(describeOutput("frames", { start: 0, end: 0.04 }, meta), "1 Image");
 });
+
+test("copy: no text is in Bootstrap's bright yellow, which can't be read on white", () => {
+    const css = fs.readFileSync(path.join(SRC, "styles.css"), "utf8");
+    assert.match(css, /\.card-output \{[^}]*[^-]color: var\(--bs-warning-text-emphasis\);/);
+    assert.doesNotMatch(css, /[^-]color: var\(--bs-warning\);/);
+});
